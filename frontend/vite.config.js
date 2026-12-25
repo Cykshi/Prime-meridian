@@ -15,10 +15,26 @@ export default defineConfig({
     tailwindcss(),
     viteStaticCopy({
       targets: [
-        { src: `${cesiumSource}/ThirdParty/*`, dest: `${cesiumBaseUrl}/ThirdParty` },
-        { src: `${cesiumSource}/Workers/*`, dest: `${cesiumBaseUrl}/Workers` },
-        { src: `${cesiumSource}/Assets/*`, dest: `${cesiumBaseUrl}/Assets` },
-        { src: `${cesiumSource}/Widgets/*`, dest: `${cesiumBaseUrl}/Widgets` },
+        {
+          src: `${cesiumSource}/ThirdParty/**/*`,
+          dest: `${cesiumBaseUrl}/ThirdParty`,
+          rename: { stripBase: true },
+        },
+        {
+          src: `${cesiumSource}/Workers/**/*`,
+          dest: `${cesiumBaseUrl}/Workers`,
+          rename: { stripBase: true },
+        },
+        {
+          src: `${cesiumSource}/Assets/**/*`,
+          dest: `${cesiumBaseUrl}/Assets`,
+          rename: { stripBase: true },
+        },
+        {
+          src: `${cesiumSource}/Widgets/**/*`,
+          dest: `${cesiumBaseUrl}/Widgets`,
+          rename: { stripBase: true },
+        },
       ],
     }),
   ],
