@@ -1,9 +1,13 @@
 {
-  "name": "cropiq2.0",
+  "name": "prime-meridian",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Interactive Earth exploration and scientific data platform for students",
+  "private": true,
   "scripts": {
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "build": "npm --prefix frontend run build",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
