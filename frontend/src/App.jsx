@@ -1,12 +1,13 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { Radar, Rocket, Sun } from "lucide-react";
+import { Rocket } from "lucide-react";
 import AppShell from "./layouts/AppShell";
 import HomePage from "./pages/HomePage";
 import ModernEarthPage from "./pages/ModernEarthPage";
 import AncientEarthPage from "./pages/AncientEarthPage";
-import PrehistoricEarthPage from "./pages/PrehistoricEarthPage";
+import PrehistoricPage from "./pages/PrehistoricPage";
 import HazardsPage from "./pages/HazardsPage";
 import AtmospherePage from "./pages/AtmospherePage";
+import SpacePage from "./pages/SpacePage";
 import ModulePlaceholderPage from "./pages/ModulePlaceholderPage";
 
 function App() {
@@ -19,7 +20,7 @@ function App() {
           {/* Earth Explorer */}
           <Route path="/explorer/modern" element={<ModernEarthPage />} />
           <Route path="/explorer/ancient" element={<AncientEarthPage />} />
-          <Route path="/explorer/prehistoric" element={<PrehistoricEarthPage />} />
+          <Route path="/explorer/prehistoric" element={<PrehistoricPage />} />
 
           {/* Live Hazards */}
           <Route
@@ -60,15 +61,7 @@ function App() {
           {/* Space & Orbital */}
           <Route
             path="/space/tracks"
-            element={
-              <ModulePlaceholderPage
-                category="Space & Orbital"
-                title="Satellite Tracks"
-                description="Follow live orbital ground tracks for Earth observation satellites."
-                dataSource="CelesTrak TLE & ISRO/NASA Earth Observation Catalog"
-                icon={Radar}
-              />
-            }
+            element={<SpacePage key="tracks" mode="iss" />}
           />
           <Route
             path="/space/missions"
@@ -84,15 +77,11 @@ function App() {
           />
           <Route
             path="/space/weather"
-            element={
-              <ModulePlaceholderPage
-                category="Space & Orbital"
-                title="Space Weather"
-                description="Monitor solar flares, geomagnetic storms, and auroral activity."
-                dataSource="NASA DONKI & NOAA SWPC"
-                icon={Sun}
-              />
-            }
+            element={<SpacePage key="weather" mode="asteroids" />}
+          />
+          <Route
+            path="/space/asteroids"
+            element={<SpacePage key="asteroids" mode="asteroids" />}
           />
 
           {/* Compatibility redirects & fallback */}

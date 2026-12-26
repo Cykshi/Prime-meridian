@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Activity,
@@ -159,9 +159,31 @@ function SidebarSection({
 
 function Sidebar({ isOpen, onToggle, onClose }) {
   const { pathname } = useLocation();
+  const sidebarRef = useRef(null);
+  const reopenBtnRef = useRef(null);
   const [openSectionId, setOpenSectionId] = useState(() =>
     getSectionIdForPath(pathname)
   );
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const handleOutsidePointerDown = (event) => {
+      const target = event.target;
+      if (
+        sidebarRef.current?.contains(target) ||
+        reopenBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      onClose();
+    };
+
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown);
+    };
+  }, [isOpen, onClose]);
 
   const handleToggleSection = (id) => {
     setOpenSectionId((prev) => (prev === id ? null : id));
@@ -173,25 +195,31 @@ function Sidebar({ isOpen, onToggle, onClose }) {
     }
   };
 
-  if (!isOpen) {
-    return (
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-label="Open navigation sidebar"
-        className="pointer-events-auto fixed top-4 left-4 flex items-center gap-2 rounded-xl bg-transparent px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/10 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
-      >
-        <PanelLeftOpen size={16} className="text-emerald-400" />
-        <span>Prime Meridian</span>
-      </button>
-    );
-  }
-
   return (
-    <aside
-      aria-label="Prime Meridian sidebar"
-      className="pointer-events-auto fixed top-4 bottom-4 left-4 flex w-68 max-w-[calc(100vw-2rem)] flex-col bg-transparent p-3 backdrop-blur-sm"
-    >
+    <>
+      {!isOpen && (
+        <button
+          ref={reopenBtnRef}
+          type="button"
+          onClick={onToggle}
+          title="Open sidebar"
+          aria-label="Open navigation sidebar"
+          className="pointer-events-auto fixed top-4 left-4 z-50 flex items-center justify-center rounded-lg border border-white/15 bg-black/40 p-2 text-white/80 shadow-xl backdrop-blur-md transition-colors hover:bg-black/60 hover:text-white"
+        >
+          <PanelLeftOpen size={18} />
+        </button>
+      )}
+
+      <aside
+        ref={sidebarRef}
+        aria-label="Prime Meridian sidebar"
+        aria-hidden={!isOpen}
+        className={`fixed top-4 bottom-4 left-4 flex w-68 max-w-[calc(100vw-2rem)] flex-col bg-transparent p-3 backdrop-blur-sm transition-all duration-300 ease-in-out ${
+          isOpen
+            ? "pointer-events-auto translate-x-0 opacity-100"
+            : "pointer-events-none -translate-x-[calc(100%+2rem)] opacity-0"
+        }`}
+      >
       <div className="mb-4 flex items-center justify-between gap-2 px-2 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
         <div>
           <h1 className="text-xl font-black tracking-tight text-white">
@@ -259,7 +287,8 @@ function Sidebar({ isOpen, onToggle, onClose }) {
       <div className="mt-3 px-2 pt-2 text-[11px] text-slate-300/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
         Student Geospatial Foundation
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }
 
