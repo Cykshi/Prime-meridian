@@ -17,7 +17,7 @@ import { formatUptime } from "../utils/formatters";
 
 const EXPLORATION_MODES = [
   {
-    to: "/modern",
+    to: "/explorer/modern",
     title: "Modern Earth",
     description:
       "Explore live and historical satellite observations, thermal anomalies, weather, and atmospheric layers.",
@@ -25,7 +25,7 @@ const EXPLORATION_MODES = [
     tag: "3D Globe + 2D Map",
   },
   {
-    to: "/ancient",
+    to: "/explorer/ancient",
     title: "Ancient Earth",
     description:
       "Trace continental drift, tectonic plate evolution, and deep geological epochs across Earth's history.",
@@ -33,7 +33,7 @@ const EXPLORATION_MODES = [
     tag: "Geological Timeline",
   },
   {
-    to: "/prehistoric",
+    to: "/explorer/prehistoric",
     title: "Prehistoric Earth",
     description:
       "Investigate reconstructed prehistoric coastlines, paleoclimate regimes, and ancient ecosystems.",
@@ -71,7 +71,8 @@ function HomePage() {
   }, []);
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
+    <div className="h-full w-full overflow-y-auto px-4 py-16 sm:px-8 lg:py-8 lg:pr-8 lg:pl-84">
+      <div className="mx-auto flex max-w-5xl flex-col gap-6">
       <header className="flex flex-col gap-2">
         <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
           Student Earth Observation Platform
@@ -168,6 +169,7 @@ function HomePage() {
           />
         </div>
       </Card>
+      </div>
     </div>
   );
 }

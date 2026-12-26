@@ -1,130 +1,262 @@
-import { NavLink } from "react-router-dom";
+import { useState } from "react";
+import { NavLink, useLocation } from "react-router-dom";
 import {
+  Activity,
+  ChevronDown,
+  ChevronRight,
+  CloudLightning,
+  CloudRain,
   Compass,
+  Flame,
   Globe2,
+  Leaf,
   Mountain,
+  Orbit,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Radar,
+  Rocket,
+  ShieldAlert,
+  Sun,
+  Thermometer,
   Trees,
-  X,
+  Wind,
 } from "lucide-react";
 
-const NAV_ITEMS = [
+const NAV_SECTIONS = [
   {
-    to: "/",
-    label: "Overview",
-    subtitle: "Mission control & modes",
-    icon: Compass,
-    end: true,
-  },
-  {
-    to: "/modern",
-    label: "Modern Earth",
-    subtitle: "Live & historical satellite data",
+    id: "explorer",
+    label: "Earth Explorer",
+    basePath: "/explorer",
     icon: Globe2,
+    items: [
+      { to: "/explorer/modern", label: "Modern Earth", icon: Globe2 },
+      { to: "/explorer/ancient", label: "Ancient Earth", icon: Mountain },
+      { to: "/explorer/prehistoric", label: "Prehistoric Earth", icon: Trees },
+    ],
   },
   {
-    to: "/ancient",
-    label: "Ancient Earth",
-    subtitle: "Geological history & plates",
-    icon: Mountain,
+    id: "hazards",
+    label: "Live Hazards",
+    basePath: "/hazards",
+    icon: ShieldAlert,
+    items: [
+      { to: "/hazards/volcanoes", label: "Active Volcanoes", icon: Mountain },
+      { to: "/hazards/wildfires", label: "Wildfires", icon: Flame },
+      { to: "/hazards/earthquakes", label: "Earthquakes", icon: Activity },
+      { to: "/hazards/storms", label: "Storms & Floods", icon: CloudLightning },
+    ],
   },
   {
-    to: "/prehistoric",
-    label: "Prehistoric Earth",
-    subtitle: "Reconstructed paleoenvironments",
-    icon: Trees,
+    id: "atmosphere",
+    label: "Atmosphere & Climate",
+    basePath: "/atmosphere",
+    icon: Wind,
+    items: [
+      { to: "/atmosphere/aqi", label: "Air Quality", icon: Wind },
+      { to: "/atmosphere/weather", label: "Weather & Temp", icon: Thermometer },
+      { to: "/atmosphere/precipitation", label: "Precipitation", icon: CloudRain },
+      { to: "/atmosphere/vegetation", label: "Vegetation", icon: Leaf },
+    ],
+  },
+  {
+    id: "space",
+    label: "Space & Orbital",
+    basePath: "/space",
+    icon: Orbit,
+    items: [
+      { to: "/space/tracks", label: "Satellite Tracks", icon: Radar },
+      { to: "/space/missions", label: "Missions", icon: Rocket },
+      { to: "/space/weather", label: "Space Weather", icon: Sun },
+    ],
   },
 ];
 
-function SidebarNavItem({ item, onNavigate }) {
+function SidebarSubLink({ item, onNavigate }) {
   const Icon = item.icon;
 
   return (
     <NavLink
       to={item.to}
-      end={item.end}
       onClick={onNavigate}
       className={({ isActive }) =>
-        `flex items-center gap-3 rounded-2xl border px-3.5 py-3 transition-all ${
+        `flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
           isActive
-            ? "border-emerald-400 bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20"
-            : "border-slate-800 bg-slate-900/70 text-slate-100 hover:border-slate-700 hover:bg-slate-800/80"
+            ? "bg-emerald-500 font-semibold text-slate-950 shadow-md shadow-emerald-500/20"
+            : "text-slate-200 hover:bg-white/10 hover:text-white"
         }`
       }
     >
-      {({ isActive }) => (
-        <>
-          <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-              isActive
-                ? "bg-slate-950/15 text-slate-950"
-                : "bg-slate-800 text-emerald-400"
-            }`}
-          >
-            <Icon size={19} />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{item.label}</p>
-            <p
-              className={`truncate text-xs ${
-                isActive ? "text-slate-900/80" : "text-slate-400"
-              }`}
-            >
-              {item.subtitle}
-            </p>
-          </div>
-        </>
-      )}
+      <Icon size={15} className="shrink-0" />
+      <span className="truncate">{item.label}</span>
     </NavLink>
   );
 }
 
-function Sidebar({ isOpen, onClose }) {
+function SidebarSection({
+  section,
+  isExpanded,
+  isSectionActive,
+  onToggle,
+  onNavigate,
+}) {
+  const Icon = section.icon;
+
   return (
-    <>
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-950/70 backdrop-blur-sm lg:hidden"
-          onClick={onClose}
-          aria-hidden="true"
-        />
-      )}
-
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-slate-800 bg-slate-950 p-4 transition-transform duration-200 lg:static lg:translate-x-0 ${
-          isOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
+    <div
+      className={`rounded-xl border transition-colors ${
+        isSectionActive
+          ? "border-emerald-500/40 bg-white/10"
+          : "border-white/10 bg-white/[0.04]"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={isExpanded}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
       >
-        <div className="mb-6 flex items-center justify-between px-2 pt-2">
-          <div>
-            <h1 className="text-2xl font-black tracking-tight text-white">
-              Prime Meridian
-            </h1>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Earth Observation Platform
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close navigation"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+              isSectionActive
+                ? "bg-emerald-500/20 text-emerald-400"
+                : "bg-white/10 text-slate-200"
+            }`}
           >
-            <X size={18} />
-          </button>
+            <Icon size={15} />
+          </div>
+          <span className="truncate text-xs font-semibold text-slate-100">
+            {section.label}
+          </span>
         </div>
+        {isExpanded ? (
+          <ChevronDown size={15} className="shrink-0 text-slate-400" />
+        ) : (
+          <ChevronRight size={15} className="shrink-0 text-slate-400" />
+        )}
+      </button>
 
-        <nav className="flex flex-col gap-2.5" aria-label="Primary navigation">
-          {NAV_ITEMS.map((item) => (
-            <SidebarNavItem key={item.to} item={item} onNavigate={onClose} />
+      {isExpanded && (
+        <div className="flex flex-col gap-1 px-2 pb-2">
+          {section.items.map((item) => (
+            <SidebarSubLink key={item.to} item={item} onNavigate={onNavigate} />
           ))}
-        </nav>
-
-        <div className="mt-auto border-t border-slate-800/80 px-2 pt-4 text-xs text-slate-500">
-          <p className="font-medium text-slate-400">Prime Meridian</p>
-          <p className="mt-0.5">Student Geospatial Foundation</p>
         </div>
-      </aside>
-    </>
+      )}
+    </div>
+  );
+}
+
+function Sidebar({ isOpen, onToggle, onClose }) {
+  const { pathname } = useLocation();
+  const [expanded, setExpanded] = useState({
+    explorer: true,
+    hazards: false,
+    atmosphere: false,
+    space: false,
+  });
+
+  const toggleSection = (id) => {
+    setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleMobileNavigate = () => {
+    if (window.innerWidth < 1024) {
+      onClose();
+    }
+  };
+
+  if (!isOpen) {
+    return (
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label="Open navigation sidebar"
+        className="pointer-events-auto fixed top-4 left-4 flex items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/65 px-3.5 py-2.5 text-xs font-semibold text-slate-100 shadow-2xl backdrop-blur-md transition-colors hover:border-emerald-500/40 hover:bg-slate-900/80"
+      >
+        <PanelLeftOpen size={16} className="text-emerald-400" />
+        <span>Prime Meridian</span>
+      </button>
+    );
+  }
+
+  return (
+    <aside
+      aria-label="Prime Meridian sidebar"
+      className="pointer-events-auto fixed top-4 bottom-4 left-4 flex w-72 max-w-[calc(100vw-2rem)] flex-col rounded-2xl border border-white/10 bg-slate-950/65 p-4 shadow-2xl backdrop-blur-md"
+    >
+      <div className="mb-4 flex items-center justify-between gap-2 px-1">
+        <div>
+          <h1 className="text-xl font-black tracking-tight text-white">
+            Prime Meridian
+          </h1>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            Earth Observation Platform
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-label="Collapse navigation sidebar"
+          className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+        >
+          <PanelLeftClose size={16} />
+        </button>
+      </div>
+
+      <nav
+        className="flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5"
+        aria-label="Primary navigation"
+      >
+        <NavLink
+          to="/"
+          end
+          onClick={handleMobileNavigate}
+          className={({ isActive }) =>
+            `flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all ${
+              isActive
+                ? "border-emerald-400 bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20"
+                : "border-white/10 bg-white/[0.04] text-slate-100 hover:bg-white/10"
+            }`
+          }
+        >
+          {({ isActive }) => (
+            <>
+              <div
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                  isActive
+                    ? "bg-slate-950/15 text-slate-950"
+                    : "bg-white/10 text-emerald-400"
+                }`}
+              >
+                <Compass size={15} />
+              </div>
+              <span className="text-xs font-semibold">Overview</span>
+            </>
+          )}
+        </NavLink>
+
+        {NAV_SECTIONS.map((section) => {
+          const isSectionActive = pathname.startsWith(section.basePath);
+          const isExpanded = expanded[section.id] || isSectionActive;
+          return (
+            <SidebarSection
+              key={section.id}
+              section={section}
+              isExpanded={isExpanded}
+              isSectionActive={isSectionActive}
+              onToggle={() => toggleSection(section.id)}
+              onNavigate={handleMobileNavigate}
+            />
+          );
+        })}
+      </nav>
+
+      <div className="mt-3 border-t border-white/10 px-1 pt-3 text-[11px] text-slate-400">
+        Student Geospatial Foundation
+      </div>
+    </aside>
   );
 }
 

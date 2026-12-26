@@ -17,23 +17,23 @@ export default defineConfig({
       targets: [
         {
           src: `${cesiumSource}/ThirdParty/**/*`,
-          dest: `${cesiumBaseUrl}/ThirdParty`,
-          rename: { stripBase: true },
+          dest: cesiumBaseUrl,
+          rename: { stripBase: 4 },
         },
         {
           src: `${cesiumSource}/Workers/**/*`,
-          dest: `${cesiumBaseUrl}/Workers`,
-          rename: { stripBase: true },
+          dest: cesiumBaseUrl,
+          rename: { stripBase: 4 },
         },
         {
           src: `${cesiumSource}/Assets/**/*`,
-          dest: `${cesiumBaseUrl}/Assets`,
-          rename: { stripBase: true },
+          dest: cesiumBaseUrl,
+          rename: { stripBase: 4 },
         },
         {
           src: `${cesiumSource}/Widgets/**/*`,
-          dest: `${cesiumBaseUrl}/Widgets`,
-          rename: { stripBase: true },
+          dest: cesiumBaseUrl,
+          rename: { stripBase: 4 },
         },
       ],
     }),

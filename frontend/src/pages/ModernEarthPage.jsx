@@ -1,71 +1,67 @@
-import { useState } from "react";
-import { Globe2, Layers, Map } from "lucide-react";
-import Card from "../components/ui/Card";
+import { useCallback, useState } from "react";
+import { Globe2, Map, MapPin } from "lucide-react";
+import GlobeCanvas from "../features/globe/GlobeCanvas";
+import Map2DCanvas from "../features/map2d/Map2DCanvas";
+import { formatCoordinates } from "../utils/coordinates";
 
 function ModernEarthPage() {
   const [viewMode, setViewMode] = useState("globe");
+  const [selectedCoords, setSelectedCoords] = useState(null);
+
+  const handleLocationSelect = useCallback((coords) => {
+    setSelectedCoords(coords);
+  }, []);
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
-            Live & Historical Observation
-          </p>
-          <h1 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
-            Modern Earth
-          </h1>
-        </div>
+    <div className="relative h-full w-full overflow-hidden">
+      {/* Full-bleed geospatial canvas */}
+      {viewMode === "globe" ? (
+        <GlobeCanvas onLocationSelect={handleLocationSelect} />
+      ) : (
+        <Map2DCanvas onLocationSelect={handleLocationSelect} />
+      )}
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 p-1">
+      {/* Floating top-right 3D / 2D switcher */}
+      <div className="pointer-events-none fixed top-4 right-4 z-20">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-white/10 bg-slate-950/65 p-1 shadow-2xl backdrop-blur-md">
           <button
             type="button"
             onClick={() => setViewMode("globe")}
-            className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+            className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
               viewMode === "globe"
-                ? "bg-emerald-500 text-slate-950"
-                : "text-slate-300 hover:bg-slate-800"
+                ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20"
+                : "text-slate-200 hover:bg-white/10"
             }`}
           >
-            <Globe2 size={15} />
+            <Globe2 size={14} />
             <span>3D Globe</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode("map")}
-            className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+            className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
               viewMode === "map"
-                ? "bg-emerald-500 text-slate-950"
-                : "text-slate-300 hover:bg-slate-800"
+                ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20"
+                : "text-slate-200 hover:bg-white/10"
             }`}
           >
-            <Map size={15} />
+            <Map size={14} />
             <span>2D Map</span>
           </button>
         </div>
-      </header>
+      </div>
 
-      <Card
-        title={
-          viewMode === "globe"
-            ? "CesiumJS 3D Globe Viewport"
-            : "MapLibre GL 2D Map Viewport"
-        }
-        subtitle="Geospatial canvas container — ready for Step 4 engine mounting"
-      >
-        <div className="flex h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-6 text-center">
-          <Layers size={32} className="mb-3 text-emerald-400" />
-          <p className="text-sm font-semibold text-white">
-            {viewMode === "globe"
-              ? "3D CesiumJS Globe Canvas Slot"
-              : "2D MapLibre GL Map Canvas Slot"}
-          </p>
-          <p className="mt-1 max-w-md text-xs text-slate-400">
-            Will host interactive satellite imagery, NASA GIBS, NASA FIRMS
-            thermal anomalies, and ISRO Earth observation overlays.
-          </p>
+      {/* Floating bottom-right coordinate readout pill */}
+      {selectedCoords && (
+        <div className="pointer-events-none fixed right-14 bottom-8 z-20">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-white/10 bg-slate-950/70 px-3.5 py-2 text-xs font-medium text-slate-100 shadow-2xl backdrop-blur-md">
+            <MapPin size={14} className="shrink-0 text-emerald-400" />
+            <span className="tabular-nums">
+              {formatCoordinates(selectedCoords.lat, selectedCoords.lng)}
+            </span>
+          </div>
         </div>
-      </Card>
+      )}
     </div>
   );
 }
