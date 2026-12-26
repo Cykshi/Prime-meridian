@@ -9,6 +9,24 @@ async function listActiveVolcanoes(req, res, next) {
   }
 }
 
+async function listActiveWildfires(req, res, next) {
+  try {
+    const result = await hazardsService.getActiveWildfires();
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function listActiveStorms(req, res, next) {
+  try {
+    const result = await hazardsService.getActiveStormsAndFloods();
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function listRecentEarthquakes(req, res, next) {
   try {
     const minMagnitude =
@@ -64,6 +82,8 @@ async function getHazardDetails(req, res, next) {
 
 module.exports = {
   listActiveVolcanoes,
+  listActiveWildfires,
+  listActiveStorms,
   listRecentEarthquakes,
   getHazardDetails,
 };

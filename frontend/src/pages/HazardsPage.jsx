@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   BookOpen,
   Clock,
+  CloudLightning,
   ExternalLink,
+  Flame,
   MapPin,
   Mountain,
   Newspaper,
@@ -14,6 +16,8 @@ import GlobeCanvas from "../features/globe/GlobeCanvas";
 import {
   fetchActiveVolcanoes,
   fetchRecentEarthquakes,
+  getActiveStorms,
+  getActiveWildfires,
   getHazardDetails,
 } from "../services/hazardsService";
 import { formatCoordinates } from "../utils/coordinates";
@@ -34,6 +38,26 @@ const HAZARD_CONFIG = {
     icon: Mountain,
     fetcher: fetchActiveVolcanoes,
     flyAltitude: 650000,
+  },
+  wildfires: {
+    title: "Wildfires",
+    categoryLabel: "Active Wildfire",
+    subtitle: "NASA EONET Open Events",
+    badgeClass: "bg-red-500/20 text-red-300 border-red-500/30",
+    dotClass: "bg-red-500",
+    icon: Flame,
+    fetcher: getActiveWildfires,
+    flyAltitude: 650000,
+  },
+  storms: {
+    title: "Storms & Floods",
+    categoryLabel: "Severe Weather",
+    subtitle: "NASA EONET Severe Storms & Floods",
+    badgeClass: "bg-sky-500/20 text-sky-300 border-sky-500/30",
+    dotClass: "bg-sky-400",
+    icon: CloudLightning,
+    fetcher: getActiveStorms,
+    flyAltitude: 1100000,
   },
   earthquakes: {
     title: "Earthquakes (M4.0+)",
@@ -81,7 +105,7 @@ function EventDetailCard({ event, config, detailsState, onBack }) {
         <span
           className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${config.badgeClass}`}
         >
-          {config.categoryLabel}
+          {event.subCategory || config.categoryLabel}
         </span>
       </div>
 
@@ -436,7 +460,11 @@ function HazardsPage({ type = "volcanoes" }) {
                     className="flex w-full items-start gap-2.5 rounded-xl border border-white/5 bg-white/[0.04] px-3 py-2.5 text-left text-slate-200 transition-colors hover:border-white/15 hover:bg-white/10"
                   >
                     <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${config.dotClass}`}
+                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                        event.subCategory === "Floods"
+                          ? "bg-teal-400"
+                          : config.dotClass
+                      }`}
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-semibold">
@@ -445,7 +473,9 @@ function HazardsPage({ type = "volcanoes" }) {
                       <p className="mt-0.5 text-[11px] text-slate-400">
                         {typeof event.magnitude === "number"
                           ? `M${event.magnitude.toFixed(1)} • `
-                          : ""}
+                          : event.subCategory
+                            ? `${event.subCategory} • `
+                            : ""}
                         {formatObservedTime(event.observedAt)}
                       </p>
                     </div>

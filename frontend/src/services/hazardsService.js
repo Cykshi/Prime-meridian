@@ -4,6 +4,14 @@ export function fetchActiveVolcanoes(signal) {
   return apiRequest("/hazards/volcanoes", { signal });
 }
 
+export function getActiveWildfires(signal) {
+  return apiRequest("/hazards/wildfires", { signal });
+}
+
+export function getActiveStorms(signal) {
+  return apiRequest("/hazards/storms", { signal });
+}
+
 export function fetchRecentEarthquakes(
   { minMagnitude = 4.0, days = 7 } = {},
   signal

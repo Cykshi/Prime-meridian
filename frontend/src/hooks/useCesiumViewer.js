@@ -35,6 +35,32 @@ function getMarkerStyle(marker, isSelected) {
     };
   }
 
+  if (marker.category === "wildfires") {
+    return {
+      color: isSelected
+        ? Color.fromCssColorString("#fb923c")
+        : Color.fromCssColorString("#ff4500"),
+      pixelSize: isSelected ? 14 : 9,
+      outlineColor: Color.WHITE,
+      outlineWidth: isSelected ? 2.5 : 1.5,
+    };
+  }
+
+  if (marker.category === "storms") {
+    const isFlood = marker.subCategory === "Floods";
+    const fillHex = isSelected
+      ? "#0ea5e9"
+      : isFlood
+        ? "#14b8a6" // teal-500 for floods
+        : "#38bdf8"; // sky-400 for severe storms
+    return {
+      color: Color.fromCssColorString(fillHex),
+      pixelSize: isSelected ? 15 : 10,
+      outlineColor: Color.WHITE,
+      outlineWidth: isSelected ? 2.5 : 1.5,
+    };
+  }
+
   // Earthquakes: amber/yellow scaled by magnitude
   const mag = typeof marker.magnitude === "number" ? marker.magnitude : 4.5;
   const baseSize = Math.max(7, Math.min(20, (mag - 3) * 3.8));

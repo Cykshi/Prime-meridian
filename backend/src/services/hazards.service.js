@@ -3,6 +3,10 @@ const { httpClient, createUpstreamError } = require("../utils/httpClient");
 
 const EONET_VOLCANOES_URL =
   "https://eonet.gsfc.nasa.gov/api/v3/events?category=volcanoes&status=open";
+const EONET_WILDFIRES_URL =
+  "https://eonet.gsfc.nasa.gov/api/v3/events?category=wildfires&status=open&days=15&limit=60";
+const EONET_STORMS_FLOODS_URL =
+  "https://eonet.gsfc.nasa.gov/api/v3/events?category=severeStorms,floods&status=all&days=15&limit=100";
 const USGS_EARTHQUAKES_URL =
   "https://earthquake.usgs.gov/fdsnws/event/1/query";
 const WIKIPEDIA_SUMMARY_BASE =
@@ -10,7 +14,9 @@ const WIKIPEDIA_SUMMARY_BASE =
 const WIKIPEDIA_SEARCH_URL = "https://en.wikipedia.org/w/api.php";
 const GOOGLE_NEWS_RSS_URL = "https://news.google.com/rss/search";
 
+const EONET_FEED_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DETAILS_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const MAJOR_FIRE_SOURCES = new Set(["InciWeb", "NASA_EO", "EO", "IRWIN"]);
 
 function extractLatestPoint(geometryList) {
   if (!Array.isArray(geometryList) || geometryList.length === 0) {
@@ -27,7 +33,14 @@ function extractLatestPoint(geometryList) {
     ) {
       const [lng, lat] = geom.coordinates;
       if (typeof lat === "number" && typeof lng === "number") {
-        return { lat, lng, observedAt: geom.date || null };
+        return {
+          lat,
+          lng,
+          observedAt: geom.date || null,
+          magnitudeValue:
+            typeof geom.magnitudeValue === "number" ? geom.magnitudeValue : null,
+          magnitudeUnit: geom.magnitudeUnit || null,
+        };
       }
     }
   }
@@ -130,7 +143,11 @@ async function fetchRelatedNews(title, category) {
       ? `${cleaned} earthquake`
       : category === "volcanoes"
         ? `${cleaned} volcano`
-        : cleaned;
+        : category === "wildfires"
+          ? `${cleaned} wildfire`
+          : category === "storms"
+            ? `${cleaned} storm OR flood`
+            : cleaned;
 
   try {
     const { data } = await httpClient.get(GOOGLE_NEWS_RSS_URL, {
@@ -339,8 +356,156 @@ async function getRecentEarthquakes({ minMagnitude = 4.0, days = 7 } = {}) {
   }
 }
 
+async function getActiveWildfires() {
+  const cacheKey = "hazards:wildfires:major:15d";
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return { ...cached, cached: true };
+  }
+
+  try {
+    const { data } = await httpClient.get(EONET_WILDFIRES_URL);
+    const rawEvents = Array.isArray(data?.events) ? data.events : [];
+
+    const normalized = rawEvents
+      .map((event) => {
+        const point = extractLatestPoint(event.geometry);
+        if (!point) return null;
+
+        const primarySource =
+          Array.isArray(event.sources) && event.sources.length > 0
+            ? event.sources[0]
+            : null;
+        const sourceId = primarySource?.id || "";
+        const firstGeomMag =
+          typeof event.geometry?.[0]?.magnitudeValue === "number"
+            ? event.geometry[0].magnitudeValue
+            : null;
+        const magnitudeValue = point.magnitudeValue ?? firstGeomMag;
+        const magnitudeUnit =
+          point.magnitudeUnit || event.geometry?.[0]?.magnitudeUnit || null;
+
+        return {
+          id: String(event.id),
+          title: event.title || "Active Wildfire",
+          category: "wildfires",
+          lat: point.lat,
+          lng: point.lng,
+          observedAt: point.observedAt,
+          magnitudeValue,
+          magnitudeUnit,
+          source: "NASA EONET",
+          dataType: "observation",
+          sourceUrl: primarySource?.url || event.link || null,
+          _isMajorSource: MAJOR_FIRE_SOURCES.has(sourceId),
+        };
+      })
+      .filter(Boolean);
+
+    // Filter for major wildfires (magnitude >= 500, or major agency reports if magnitude missing)
+    const majorFires = normalized.filter(
+      (fire) =>
+        (typeof fire.magnitudeValue === "number" && fire.magnitudeValue >= 500) ||
+        (fire.magnitudeValue === null && fire._isMajorSource)
+    );
+
+    const pool = majorFires.length > 0 ? majorFires : normalized;
+
+    const events = pool
+      .sort((a, b) => {
+        const magA = typeof a.magnitudeValue === "number" ? a.magnitudeValue : -1;
+        const magB = typeof b.magnitudeValue === "number" ? b.magnitudeValue : -1;
+        if (magB !== magA) return magB - magA;
+        const timeA = a.observedAt ? new Date(a.observedAt).getTime() : 0;
+        const timeB = b.observedAt ? new Date(b.observedAt).getTime() : 0;
+        return timeB - timeA;
+      })
+      .slice(0, 25)
+      .map(({ _isMajorSource, ...clean }) => clean);
+
+    const payload = {
+      category: "wildfires",
+      count: events.length,
+      fetchedAt: new Date().toISOString(),
+      events,
+    };
+
+    cache.set(cacheKey, payload, EONET_FEED_TTL_MS);
+    return { ...payload, cached: false };
+  } catch (err) {
+    throw createUpstreamError("NASA EONET", err);
+  }
+}
+
+async function getActiveStormsAndFloods() {
+  const cacheKey = "hazards:storms:all:15d";
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return { ...cached, cached: true };
+  }
+
+  try {
+    const { data } = await httpClient.get(EONET_STORMS_FLOODS_URL);
+    const rawEvents = Array.isArray(data?.events) ? data.events : [];
+
+    const events = rawEvents
+      .map((event) => {
+        const point = extractLatestPoint(event.geometry);
+        if (!point) return null;
+
+        const primarySource =
+          Array.isArray(event.sources) && event.sources.length > 0
+            ? event.sources[0]
+            : null;
+
+        const eonetCategory =
+          Array.isArray(event.categories) && event.categories.length > 0
+            ? event.categories[0]
+            : null;
+        const subCategory =
+          eonetCategory?.id === "floods" ||
+          /flood/i.test(eonetCategory?.title || "")
+            ? "Floods"
+            : "Severe Storms";
+
+        return {
+          id: String(event.id),
+          title: event.title || "Active Storm / Flood Event",
+          category: "storms",
+          subCategory,
+          lat: point.lat,
+          lng: point.lng,
+          observedAt: point.observedAt,
+          source: "NASA EONET",
+          dataType: "observation",
+          sourceUrl: primarySource?.url || event.link || null,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => {
+        const timeA = a.observedAt ? new Date(a.observedAt).getTime() : 0;
+        const timeB = b.observedAt ? new Date(b.observedAt).getTime() : 0;
+        return timeB - timeA;
+      });
+
+    const payload = {
+      category: "storms",
+      count: events.length,
+      fetchedAt: new Date().toISOString(),
+      events,
+    };
+
+    cache.set(cacheKey, payload, EONET_FEED_TTL_MS);
+    return { ...payload, cached: false };
+  } catch (err) {
+    throw createUpstreamError("NASA EONET", err);
+  }
+}
+
 module.exports = {
   getActiveVolcanoes,
+  getActiveWildfires,
+  getActiveStormsAndFloods,
   getRecentEarthquakes,
   getEventDetails,
 };

@@ -1,8 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import {
-  CloudLightning,
   CloudRain,
-  Flame,
   Radar,
   Rocket,
   Sun,
@@ -37,15 +35,7 @@ function App() {
           />
           <Route
             path="/hazards/wildfires"
-            element={
-              <ModulePlaceholderPage
-                category="Live Hazards"
-                title="Wildfires"
-                description="Monitor near-real-time fire hotspots and thermal anomalies worldwide."
-                dataSource="NASA FIRMS (VIIRS / MODIS)"
-                icon={Flame}
-              />
-            }
+            element={<HazardsPage key="wildfires" type="wildfires" />}
           />
           <Route
             path="/hazards/earthquakes"
@@ -53,15 +43,7 @@ function App() {
           />
           <Route
             path="/hazards/storms"
-            element={
-              <ModulePlaceholderPage
-                category="Live Hazards"
-                title="Storms & Floods"
-                description="Observe active cyclones, severe storms, and satellite flood extents."
-                dataSource="NASA EONET & ISRO MOSDAC"
-                icon={CloudLightning}
-              />
-            }
+            element={<HazardsPage key="storms" type="storms" />}
           />
 
           {/* Atmosphere & Climate */}
