@@ -1,19 +1,12 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import {
-  CloudRain,
-  Radar,
-  Rocket,
-  Sun,
-  Thermometer,
-  ThermometerSun,
-  Wind,
-} from "lucide-react";
+import { Radar, Rocket, Sun } from "lucide-react";
 import AppShell from "./layouts/AppShell";
 import HomePage from "./pages/HomePage";
 import ModernEarthPage from "./pages/ModernEarthPage";
 import AncientEarthPage from "./pages/AncientEarthPage";
 import PrehistoricEarthPage from "./pages/PrehistoricEarthPage";
 import HazardsPage from "./pages/HazardsPage";
+import AtmospherePage from "./pages/AtmospherePage";
 import ModulePlaceholderPage from "./pages/ModulePlaceholderPage";
 
 function App() {
@@ -48,52 +41,20 @@ function App() {
 
           {/* Atmosphere & Climate */}
           <Route
+            path="/atmosphere/air-quality"
+            element={<AtmospherePage key="air-quality" type="air-quality" />}
+          />
+          <Route
             path="/atmosphere/aqi"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Air Quality"
-                description="Inspect regional air quality index (AQI) and atmospheric particulates."
-                dataSource="WAQI & NASA GIBS Aerosol Optical Depth"
-                icon={Wind}
-              />
-            }
+            element={<Navigate to="/atmosphere/air-quality" replace />}
           />
           <Route
             path="/atmosphere/weather"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Weather & Temp"
-                description="Analyze surface temperatures, wind fields, and local weather trends."
-                dataSource="Open-Meteo & NASA POWER"
-                icon={Thermometer}
-              />
-            }
+            element={<AtmospherePage key="weather" type="weather" />}
           />
           <Route
             path="/atmosphere/precipitation"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Precipitation"
-                description="Visualize global rainfall rates, monsoon patterns, and moisture anomalies."
-                dataSource="NASA GPM IMERG & Open-Meteo"
-                icon={CloudRain}
-              />
-            }
-          />
-          <Route
-            path="/atmosphere/heatmap"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Heat Map"
-                description="Visualize global surface thermal anomalies, land surface temperatures, and heat zones."
-                dataSource="NASA GIBS Land Surface Temperature & Open-Meteo"
-                icon={ThermometerSun}
-              />
-            }
+            element={<AtmospherePage key="precipitation" type="precipitation" />}
           />
 
           {/* Space & Orbital */}

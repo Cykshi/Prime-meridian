@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArcType,
   CameraEventType,
   Cartesian3,
   Cartographic,
   Color,
+  CustomDataSource,
   EllipsoidTerrainProvider,
+  GridImageryProvider,
   HeightReference,
   ImageryLayer,
   Ion,
   Math as CesiumMath,
+  Rectangle,
   ScreenSpaceEventHandler,
   ScreenSpaceEventType,
+  SingleTileImageryProvider,
   UrlTemplateImageryProvider,
   Viewer,
 } from "cesium";
@@ -22,6 +27,79 @@ const ESRI_WORLD_IMAGERY_URL =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const ESRI_ATTRIBUTION =
   "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community";
+const WORLD_COUNTRIES_GEOJSON_URL =
+  "https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json";
+
+let cachedWorldBordersPromise = null;
+
+function fetchWorldBordersGeoJson() {
+  if (!cachedWorldBordersPromise) {
+    cachedWorldBordersPromise = fetch(WORLD_COUNTRIES_GEOJSON_URL)
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`Failed to fetch world borders: HTTP ${res.status}`);
+        }
+        return res.json();
+      })
+      .catch((err) => {
+        console.error("[Prime Meridian] World borders GeoJSON load error:", err);
+        cachedWorldBordersPromise = null;
+        return null;
+      });
+  }
+  return cachedWorldBordersPromise;
+}
+
+function buildBordersDataSource(geojson) {
+  const dataSource = new CustomDataSource("world-borders");
+  const borderMaterial = Color.WHITE.withAlpha(0.75);
+  const BORDER_HEIGHT_M = 15000;
+
+  const addRing = (ring) => {
+    if (!Array.isArray(ring) || ring.length < 2) return;
+    const flatCoords = [];
+    for (const coord of ring) {
+      if (
+        Array.isArray(coord) &&
+        typeof coord[0] === "number" &&
+        typeof coord[1] === "number"
+      ) {
+        flatCoords.push(coord[0], coord[1], BORDER_HEIGHT_M);
+      }
+    }
+    if (flatCoords.length < 6) return;
+
+    dataSource.entities.add({
+      polyline: {
+        positions: Cartesian3.fromDegreesArrayHeights(flatCoords),
+        width: 1.2,
+        material: borderMaterial,
+        arcType: ArcType.GEODESIC,
+        clampToGround: false,
+      },
+    });
+  };
+
+  const features = Array.isArray(geojson?.features) ? geojson.features : [];
+  for (const feature of features) {
+    const geom = feature?.geometry;
+    if (!geom) continue;
+    if (geom.type === "Polygon" && Array.isArray(geom.coordinates)) {
+      for (const ring of geom.coordinates) {
+        addRing(ring);
+      }
+    } else if (geom.type === "MultiPolygon" && Array.isArray(geom.coordinates)) {
+      for (const polygon of geom.coordinates) {
+        if (!Array.isArray(polygon)) continue;
+        for (const ring of polygon) {
+          addRing(ring);
+        }
+      }
+    }
+  }
+
+  return dataSource;
+}
 
 function getMarkerStyle(marker, isSelected) {
   if (marker.category === "volcanoes") {
@@ -61,6 +139,65 @@ function getMarkerStyle(marker, isSelected) {
     };
   }
 
+  if (marker.category === "weather") {
+    const temp = typeof marker.tempC === "number" ? marker.tempC : 15;
+    let fillHex = "#f3e6c9"; // pale cream (~15°C)
+    if (temp < 0) {
+      fillHex = "#0b3c8a"; // deep icy blue
+    } else if (temp < 10) {
+      fillHex = "#3b82c4"; // cool blue
+    } else if (temp >= 34) {
+      fillHex = "#9e1212"; // deep crimson
+    } else if (temp >= 22) {
+      fillHex = "#e86f24"; // vivid orange
+    }
+    return {
+      color: Color.fromCssColorString(fillHex),
+      pixelSize: isSelected ? 8 : 4.5,
+      outlineColor: Color.WHITE,
+      outlineWidth: isSelected ? 1.5 : 1,
+    };
+  }
+
+  if (marker.category === "air-quality") {
+    const aqi = typeof marker.aqi === "number" ? marker.aqi : 0;
+    let fillHex = "#5b2c83"; // violet-purple
+    if (aqi >= 180) {
+      fillHex = "#f6d04d"; // luminous yellow
+    } else if (aqi >= 130) {
+      fillHex = "#ec6b36"; // bright orange
+    } else if (aqi >= 80) {
+      fillHex = "#b82e5a"; // magenta-crimson
+    } else if (aqi < 30) {
+      fillHex = "#3b3554"; // subtle slate-violet
+    }
+    return {
+      color: Color.fromCssColorString(fillHex),
+      pixelSize: isSelected ? 8 : 4.5,
+      outlineColor: Color.WHITE,
+      outlineWidth: isSelected ? 1.5 : 1,
+    };
+  }
+
+  if (marker.category === "precipitation") {
+    const precip =
+      typeof marker.precipitationMm === "number" ? marker.precipitationMm : 0;
+    let fillHex = "#64748b"; // slate (0 mm)
+    if (precip >= 5) {
+      fillHex = "#6366f1"; // indigo (5+ mm)
+    } else if (precip >= 1) {
+      fillHex = "#3b82f6"; // blue (1–5 mm)
+    } else if (precip > 0) {
+      fillHex = "#38bdf8"; // sky (> 0–1 mm)
+    }
+    return {
+      color: Color.fromCssColorString(fillHex),
+      pixelSize: isSelected ? 8 : 4.5,
+      outlineColor: Color.WHITE,
+      outlineWidth: isSelected ? 1.5 : 1,
+    };
+  }
+
   // Earthquakes: amber/yellow scaled by magnitude
   const mag = typeof marker.magnitude === "number" ? marker.magnitude : 4.5;
   const baseSize = Math.max(7, Math.min(20, (mag - 3) * 3.8));
@@ -82,9 +219,11 @@ function getMarkerStyle(marker, isSelected) {
 export function useCesiumViewer(
   containerRef,
   {
+    globeStyle = "satellite",
     markers = [],
     selectedMarkerId = null,
     flyToTarget = null,
+    imageryOverlay = null,
     onReady,
     onLocationSelect,
     onMarkerSelect,
@@ -92,6 +231,10 @@ export function useCesiumViewer(
 ) {
   const viewerRef = useRef(null);
   const markerMapRef = useRef(new Map());
+  const baseLayerRef = useRef(null);
+  const graticuleLayerRef = useRef(null);
+  const bordersDataSourceRef = useRef(null);
+  const overlayLayerRef = useRef(null);
   const onReadyRef = useRef(onReady);
   const onLocationSelectRef = useRef(onLocationSelect);
   const onMarkerSelectRef = useRef(onMarkerSelect);
@@ -153,6 +296,8 @@ export function useCesiumViewer(
 
       viewer = new Viewer(container, viewerOptions);
       viewerRef.current = viewer;
+      baseLayerRef.current =
+        viewer.imageryLayers.length > 0 ? viewer.imageryLayers.get(0) : null;
 
       // Configure camera zoom (wheel, pinch) and hide far-side markers behind Earth
       const cameraController = viewer.scene.screenSpaceCameraController;
@@ -363,6 +508,133 @@ export function useCesiumViewer(
       markerMapRef.current.set(marker.id, marker);
     }
   }, [isReady, markers, selectedMarkerId]);
+
+  // Switch between Esri satellite and minimal-dark wireframe globe style
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!isReady || !viewer || viewer.isDestroyed()) return undefined;
+
+    let cancelled = false;
+
+    const cleanupMinimalDark = () => {
+      if (graticuleLayerRef.current && !viewer.isDestroyed()) {
+        viewer.imageryLayers.remove(graticuleLayerRef.current, true);
+      }
+      graticuleLayerRef.current = null;
+
+      if (bordersDataSourceRef.current && !viewer.isDestroyed()) {
+        viewer.dataSources.remove(bordersDataSourceRef.current, true);
+      }
+      bordersDataSourceRef.current = null;
+    };
+
+    if (globeStyle === "minimal-dark") {
+      if (baseLayerRef.current) {
+        baseLayerRef.current.show = false;
+      }
+
+      viewer.scene.globe.baseColor = Color.fromCssColorString("#060c18");
+      viewer.scene.backgroundColor = Color.BLACK;
+      viewer.scene.globe.showGroundAtmosphere = false;
+
+      // Subtle translucent lat/lng graticule grid (below heatmap overlay)
+      const graticuleProvider = new GridImageryProvider({
+        cells: 8,
+        color: Color.WHITE,
+        glowWidth: 0,
+        backgroundColor: Color.TRANSPARENT,
+      });
+      const graticuleIndex = Math.min(1, viewer.imageryLayers.length);
+      const graticuleLayer = viewer.imageryLayers.addImageryProvider(
+        graticuleProvider,
+        graticuleIndex
+      );
+      graticuleLayer.alpha = 0.08;
+      graticuleLayerRef.current = graticuleLayer;
+
+      // Crisp white 3D polyline coastlines & country borders floating ON TOP of heatmap
+      fetchWorldBordersGeoJson().then((geojson) => {
+        if (!geojson || cancelled || viewer.isDestroyed()) return;
+        const dataSource = buildBordersDataSource(geojson);
+        viewer.dataSources.add(dataSource);
+        bordersDataSourceRef.current = dataSource;
+      });
+
+      return () => {
+        cancelled = true;
+        cleanupMinimalDark();
+      };
+    }
+
+    // Restore satellite mode
+    cleanupMinimalDark();
+    if (baseLayerRef.current) {
+      baseLayerRef.current.show = true;
+    }
+    viewer.scene.globe.baseColor = Color.fromCssColorString("#0b1220");
+    viewer.scene.globe.showGroundAtmosphere = true;
+
+    return undefined;
+  }, [isReady, globeStyle]);
+
+  // Mount/unmount optional imagery overlay cleanly
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!isReady || !viewer || viewer.isDestroyed()) return undefined;
+
+    let cancelled = false;
+
+    const removeCurrentOverlay = () => {
+      if (overlayLayerRef.current && !viewer.isDestroyed()) {
+        viewer.imageryLayers.remove(overlayLayerRef.current, true);
+      }
+      overlayLayerRef.current = null;
+    };
+
+    removeCurrentOverlay();
+
+    if (!imageryOverlay?.url) {
+      return undefined;
+    }
+
+    async function mountOverlay() {
+      try {
+        let provider = null;
+        if (imageryOverlay.type === "single-tile") {
+          provider = await SingleTileImageryProvider.fromUrl(
+            imageryOverlay.url,
+            {
+              rectangle: Rectangle.MAX_VALUE,
+              tileWidth: 1024,
+              tileHeight: 512,
+            }
+          );
+        } else if (imageryOverlay.type === "xyz") {
+          provider = new UrlTemplateImageryProvider({
+            url: imageryOverlay.url,
+            maximumLevel: 7,
+            credit: imageryOverlay.credit || undefined,
+          });
+        }
+
+        if (!provider || cancelled || viewer.isDestroyed()) return;
+
+        const layer = viewer.imageryLayers.addImageryProvider(provider);
+        layer.alpha =
+          typeof imageryOverlay.alpha === "number" ? imageryOverlay.alpha : 0.55;
+        overlayLayerRef.current = layer;
+      } catch {
+        // Gracefully ignore overlay mount failure so base satellite imagery stays intact
+      }
+    }
+
+    mountOverlay();
+
+    return () => {
+      cancelled = true;
+      removeCurrentOverlay();
+    };
+  }, [isReady, imageryOverlay]);
 
   // Fly camera to requested target
   useEffect(() => {

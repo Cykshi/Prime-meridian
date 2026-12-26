@@ -2,9 +2,11 @@ import { useRef } from "react";
 import { useCesiumViewer } from "../../hooks/useCesiumViewer";
 
 function GlobeCanvas({
+  globeStyle = "satellite",
   markers,
   selectedMarkerId,
   flyToTarget,
+  imageryOverlay,
   onReady,
   onLocationSelect,
   onMarkerSelect,
@@ -12,9 +14,11 @@ function GlobeCanvas({
 }) {
   const containerRef = useRef(null);
   const { error } = useCesiumViewer(containerRef, {
+    globeStyle,
     markers,
     selectedMarkerId,
     flyToTarget,
+    imageryOverlay,
     onReady,
     onLocationSelect,
     onMarkerSelect,

@@ -18,7 +18,6 @@ import {
   ShieldAlert,
   Sun,
   Thermometer,
-  ThermometerSun,
   Trees,
   Wind,
 } from "lucide-react";
@@ -53,10 +52,9 @@ const NAV_SECTIONS = [
     basePath: "/atmosphere",
     icon: Wind,
     items: [
-      { to: "/atmosphere/aqi", label: "Air Quality", icon: Wind },
+      { to: "/atmosphere/air-quality", label: "Air Quality", icon: Wind },
       { to: "/atmosphere/weather", label: "Weather & Temp", icon: Thermometer },
       { to: "/atmosphere/precipitation", label: "Precipitation", icon: CloudRain },
-      { to: "/atmosphere/heatmap", label: "Heat Map", icon: ThermometerSun },
     ],
   },
   {
