@@ -1,9 +1,11 @@
 const express = require("express");
 const healthRoutes = require("./health.routes");
+const hazardsRoutes = require("./hazards.routes");
 
 const router = express.Router();
 
 router.use("/health", healthRoutes);
+router.use("/hazards", hazardsRoutes);
 
 // Future modular routers:
 // router.use("/earth", earthRoutes);

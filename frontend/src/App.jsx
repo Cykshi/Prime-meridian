@@ -1,15 +1,13 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import {
-  Activity,
   CloudLightning,
   CloudRain,
   Flame,
-  Leaf,
-  Mountain,
   Radar,
   Rocket,
   Sun,
   Thermometer,
+  ThermometerSun,
   Wind,
 } from "lucide-react";
 import AppShell from "./layouts/AppShell";
@@ -17,6 +15,7 @@ import HomePage from "./pages/HomePage";
 import ModernEarthPage from "./pages/ModernEarthPage";
 import AncientEarthPage from "./pages/AncientEarthPage";
 import PrehistoricEarthPage from "./pages/PrehistoricEarthPage";
+import HazardsPage from "./pages/HazardsPage";
 import ModulePlaceholderPage from "./pages/ModulePlaceholderPage";
 
 function App() {
@@ -34,15 +33,7 @@ function App() {
           {/* Live Hazards */}
           <Route
             path="/hazards/volcanoes"
-            element={
-              <ModulePlaceholderPage
-                category="Live Hazards"
-                title="Active Volcanoes"
-                description="Track global volcanic eruptions, ash plumes, and thermal alerts."
-                dataSource="NASA EONET & Smithsonian Global Volcanism Program"
-                icon={Mountain}
-              />
-            }
+            element={<HazardsPage key="volcanoes" type="volcanoes" />}
           />
           <Route
             path="/hazards/wildfires"
@@ -58,15 +49,7 @@ function App() {
           />
           <Route
             path="/hazards/earthquakes"
-            element={
-              <ModulePlaceholderPage
-                category="Live Hazards"
-                title="Earthquakes"
-                description="Explore recent seismic events, magnitudes, and tectonic fault zones."
-                dataSource="USGS Earthquake Hazards Feed"
-                icon={Activity}
-              />
-            }
+            element={<HazardsPage key="earthquakes" type="earthquakes" />}
           />
           <Route
             path="/hazards/storms"
@@ -119,14 +102,14 @@ function App() {
             }
           />
           <Route
-            path="/atmosphere/vegetation"
+            path="/atmosphere/heatmap"
             element={
               <ModulePlaceholderPage
                 category="Atmosphere & Climate"
-                title="Vegetation"
-                description="Study global NDVI plant health, forest cover, and seasonal greenness."
-                dataSource="NASA GIBS MODIS NDVI & ISRO Bhuvan"
-                icon={Leaf}
+                title="Heat Map"
+                description="Visualize global surface thermal anomalies, land surface temperatures, and heat zones."
+                dataSource="NASA GIBS Land Surface Temperature & Open-Meteo"
+                icon={ThermometerSun}
               />
             }
           />

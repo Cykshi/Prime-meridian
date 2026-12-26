@@ -15,3 +15,13 @@ body {
   background-color: #020617;
   color: #f1f5f9;
 }
+
+/* Minimal hidden scrollbar for floating translucent sidebars */
+.sidebar-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  display: none;
+}

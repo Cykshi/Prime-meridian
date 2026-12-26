@@ -1,11 +1,23 @@
 import { useRef } from "react";
 import { useCesiumViewer } from "../../hooks/useCesiumViewer";
 
-function GlobeCanvas({ onReady, onLocationSelect, className = "" }) {
+function GlobeCanvas({
+  markers,
+  selectedMarkerId,
+  flyToTarget,
+  onReady,
+  onLocationSelect,
+  onMarkerSelect,
+  className = "",
+}) {
   const containerRef = useRef(null);
   const { error } = useCesiumViewer(containerRef, {
+    markers,
+    selectedMarkerId,
+    flyToTarget,
     onReady,
     onLocationSelect,
+    onMarkerSelect,
   });
 
   if (error) {
@@ -25,7 +37,7 @@ function GlobeCanvas({ onReady, onLocationSelect, className = "" }) {
   return (
     <div
       ref={containerRef}
-      className={`relative h-full w-full overflow-hidden ${className}`}
+      className={`relative h-full w-full touch-none overflow-hidden ${className}`}
     />
   );
 }

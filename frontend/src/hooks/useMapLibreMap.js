@@ -12,6 +12,7 @@ export function useMapLibreMap(
     styleUrl = DEFAULT_STYLE_URL,
     center = [78.9629, 22.5937],
     zoom = 3,
+    showNavigationControl = true,
     onReady,
     onLocationSelect,
   } = {}
@@ -48,7 +49,9 @@ export function useMapLibreMap(
         attributionControl: true,
       });
 
-      map.addControl(new NavigationControl(), "bottom-right");
+      if (showNavigationControl) {
+        map.addControl(new NavigationControl(), "bottom-right");
+      }
       mapRef.current = map;
 
       const handleLoad = () => {
@@ -97,7 +100,7 @@ export function useMapLibreMap(
         cancelled = true;
       };
     }
-  }, [containerRef, styleUrl]);
+  }, [containerRef, styleUrl, showNavigationControl]);
 
   return { mapRef, error };
 }

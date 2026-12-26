@@ -5,6 +5,7 @@ function Map2DCanvas({
   styleUrl,
   center,
   zoom,
+  showNavigationControl = true,
   onReady,
   onLocationSelect,
   className = "",
@@ -14,6 +15,7 @@ function Map2DCanvas({
     styleUrl,
     center,
     zoom,
+    showNavigationControl,
     onReady,
     onLocationSelect,
   });
