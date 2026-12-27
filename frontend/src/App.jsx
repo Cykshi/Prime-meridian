@@ -60,7 +60,9 @@ function App() {
 
           {/* Space & Orbital (Solar System + Outer Space) + Live Sky */}
           <Route path="/space" element={<SpaceOrbitalPage />} />
+          <Route path="/solar-system" element={<SpaceOrbitalPage />} />
           <Route path="/space/outer-space" element={<OuterSpacePage />} />
+          <Route path="/outer-space" element={<OuterSpacePage />} />
           <Route path="/space/live-sky" element={<LiveSkyPage />} />
           <Route path="/space/tracks" element={<Navigate to="/space" replace />} />
           <Route path="/space/missions" element={<Navigate to="/space" replace />} />

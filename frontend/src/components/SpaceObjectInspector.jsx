@@ -263,7 +263,7 @@ function SpaceObjectInspector({
   const canJumpParent = obj.parentId && BODY_BY_ID.has(obj.parentId);
 
   return (
-    <aside className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl border border-white/10 bg-[#070b14]/88 p-4 text-slate-100 shadow-2xl backdrop-blur-xl">
+    <aside className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl border border-white/12 bg-[#050811]/88 p-4 text-[#f8fafc] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_44px_rgba(0,0,0,0.72)] backdrop-blur-xl">
       {/* === STICKY HEADER: Back Pill, Window Actions, Badges, Full Wrapping Title, FLY TO === */}
       <div className="shrink-0 border-b border-white/10 pb-3.5">
         <div className="mb-2.5 flex items-center justify-between gap-2">

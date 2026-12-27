@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import OverviewSpaceBackdrop from "../components/OverviewSpaceBackdrop";
+import PhysicsMicroVisual from "../components/PhysicsMicroVisuals";
 import {
   CATEGORY_META,
   DISCOVERY_CATEGORIES,
@@ -376,6 +377,74 @@ function ModuleMotif({ id }) {
         </svg>
       );
 
+    case "live-sky":
+      return (
+        <svg
+          viewBox="0 0 320 96"
+          fill="none"
+          aria-hidden="true"
+          className="h-full w-full"
+        >
+          <defs>
+            <linearGradient id="skyHorizon" x1="50%" y1="0%" x2="50%" y2="100%">
+              <stop offset="0%" stopColor="#040814" stopOpacity="0" />
+              <stop offset="68%" stopColor="#0f294a" stopOpacity="0.48" />
+              <stop offset="100%" stopColor="#34d399" stopOpacity="0.22" />
+            </linearGradient>
+            <linearGradient id="auroraRibbon" x1="0%" y1="50%" x2="100%" y2="50%">
+              <stop offset="0%" stopColor="#34d399" stopOpacity="0" />
+              <stop offset="35%" stopColor="#34d399" stopOpacity="0.48" />
+              <stop offset="65%" stopColor="#38bdf8" stopOpacity="0.42" />
+              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <rect width="320" height="96" fill="url(#skyHorizon)" />
+          {/* Subtle aurora wave */}
+          <path
+            d="M 16 56 Q 82 28 158 46 T 304 38"
+            stroke="url(#auroraRibbon)"
+            strokeWidth="7"
+            strokeLinecap="round"
+          />
+          {/* Orion-style constellation lines */}
+          <path
+            d="M 52 24 L 84 30 L 106 46 L 118 48 L 130 50 L 154 34 M 84 30 L 106 46 M 130 50 L 146 68 M 106 46 L 90 66"
+            stroke="rgba(186, 230, 253, 0.34)"
+            strokeWidth="0.9"
+          />
+          {/* Secondary constellation */}
+          <path
+            d="M 206 24 L 232 32 L 254 26 L 274 42 L 260 60"
+            stroke="rgba(148, 163, 184, 0.28)"
+            strokeWidth="0.85"
+          />
+          {/* Crisp twinkling stars */}
+          <circle cx="52" cy="24" r="2.1" fill="#fde68a" />
+          <circle cx="84" cy="30" r="1.6" fill="#e0f2fe" />
+          <circle cx="106" cy="46" r="1.7" fill="#ffffff" />
+          <circle cx="118" cy="48" r="1.7" fill="#ffffff" />
+          <circle cx="130" cy="50" r="1.7" fill="#ffffff" />
+          <circle cx="154" cy="34" r="2.2" fill="#7dd3fc" />
+          <circle cx="90" cy="66" r="1.5" fill="#bae6fd" />
+          <circle cx="146" cy="68" r="1.5" fill="#cbd5e1" />
+          <circle cx="206" cy="24" r="1.6" fill="#e0f2fe" />
+          <circle cx="232" cy="32" r="1.9" fill="#34d399" />
+          <circle cx="254" cy="26" r="1.5" fill="#ffffff" />
+          <circle cx="274" cy="42" r="1.8" fill="#bae6fd" />
+          <circle cx="260" cy="60" r="1.4" fill="#fde68a" />
+          {/* Horizon silhouette + compass ticks */}
+          <path
+            d="M 0 84 Q 160 74 320 84 L 320 96 L 0 96 Z"
+            fill="#03060d"
+            stroke="rgba(125, 211, 252, 0.22)"
+            strokeWidth="0.9"
+          />
+          <text x="26" y="92" fill="rgba(148, 163, 184, 0.65)" fontSize="7" fontFamily="monospace">E</text>
+          <text x="156" y="90" fill="rgba(186, 230, 253, 0.85)" fontSize="7" fontFamily="monospace">S · ZENITH</text>
+          <text x="286" y="92" fill="rgba(148, 163, 184, 0.65)" fontSize="7" fontFamily="monospace">W</text>
+        </svg>
+      );
+
     case "prehistoric-earth":
     default:
       return (
@@ -503,6 +572,20 @@ const POWERS_OF_TEN_MODULES = [
     summary:
       "Deep-time paleogeography, continental drift, Chicxulub impact sequence, fossil sites & species browser.",
   },
+  {
+    id: "live-sky",
+    title: "Live Sky",
+    scale: "Surface · Live",
+    scaleShort: "Live Sky",
+    to: "/space/live-sky",
+    isWideObservatory: true,
+    accentBorder: "hover:border-emerald-400/55",
+    accentGlow: "hover:shadow-[0_0_28px_rgba(52,211,153,0.18)]",
+    badgeClass: "border-emerald-400/40 bg-emerald-500/15 text-emerald-200",
+    ctaClass: "text-emerald-300 group-hover:text-emerald-100",
+    summary:
+      "Stand in any city on Earth to observe real-time constellations, planets, twinkling starlight, NOAA aurora ovals & live ISS passes.",
+  },
 ];
 
 const PHYSICS_VERIFICATION_CARDS = [
@@ -511,10 +594,14 @@ const PHYSICS_VERIFICATION_CARDS = [
     label: "Orbital Mechanics · Vis-Viva",
     equation: "v = √(μ · (2/r − 1/a))",
     description:
-      "Keplerian arc-length integration & Laplace SOI transitions across all spacecraft replays.",
+      "Keplerian arc-length integration & Laplace SOI transitions across every spacecraft replay.",
+    deepLinkLabel: "Watch Mission Replays",
+    deepLinkTo: "/space?focus=mangalyaan&replay=true",
     Icon: Orbit,
     accent: "text-sky-300",
-    eqBg: "border-sky-400/20 bg-sky-500/[0.06] text-sky-100",
+    hoverBorder: "hover:border-sky-400/45",
+    eqBg: "border-sky-400/25 bg-sky-500/[0.08] text-sky-100",
+    ctaClass: "text-sky-300 hover:text-sky-100",
   },
   {
     id: "relativity",
@@ -522,29 +609,41 @@ const PHYSICS_VERIFICATION_CARDS = [
     equation: "Δt₀ = Δt · √(1 − rₛ / r)",
     description:
       "Real-time Schwarzschild gravitational time dilation & raymarched photon-sphere lensing.",
+    deepLinkLabel: "Orbit Sagittarius A*",
+    deepLinkTo: "/space/outer-space?focus=sagittarius-a",
     Icon: Sigma,
     accent: "text-amber-300",
-    eqBg: "border-amber-400/20 bg-amber-500/[0.06] text-amber-100",
+    hoverBorder: "hover:border-amber-400/45",
+    eqBg: "border-amber-400/25 bg-amber-500/[0.08] text-amber-100",
+    ctaClass: "text-amber-300 hover:text-amber-100",
   },
   {
     id: "habitable-zone",
     label: "Habitable Zone Physics",
-    equation: "0.95 – 1.67 AU (Kopparapu)",
+    equation: "0.95 – 1.67 AU · Kopparapu",
     description:
-      "Luminosity-scaled conservative & optimistic Green Belts across 4,877 host stars.",
+      "Luminosity-scaled conservative & optimistic Green Belts across 4,877 host star systems.",
+    deepLinkLabel: "Explore Green Belts",
+    deepLinkTo: "/space/outer-space?focus=trappist-1&viewSystem=true&greenBelt=true",
     Icon: Leaf,
     accent: "text-emerald-300",
-    eqBg: "border-emerald-400/20 bg-emerald-500/[0.06] text-emerald-100",
+    hoverBorder: "hover:border-emerald-400/45",
+    eqBg: "border-emerald-400/25 bg-emerald-500/[0.08] text-emerald-100",
+    ctaClass: "text-emerald-300 hover:text-emerald-100",
   },
   {
     id: "catalogs",
     label: "Primary Scientific Catalogs",
     equation: "NASA · JPL · J2000",
     description:
-      "NASA Exoplanet Archive, J2000 analytical ephemeris, real launch-date spacecraft telemetry & paleogeographic fossil records.",
+      "NASA Exoplanet Archive, analytical J2000 ephemeris, spacecraft TLEs & deep-time fossil records.",
+    deepLinkLabel: "Open Live Ephemeris",
+    deepLinkTo: "/space?ephemeris=true",
     Icon: Database,
-    accent: "text-cyan-300",
-    eqBg: "border-cyan-400/20 bg-cyan-500/[0.06] text-cyan-100",
+    accent: "text-sky-300",
+    hoverBorder: "hover:border-sky-400/45",
+    eqBg: "border-sky-400/25 bg-sky-500/[0.08] text-sky-100",
+    ctaClass: "text-sky-300 hover:text-sky-100",
   },
 ];
 
@@ -624,11 +723,11 @@ function HomePage() {
       {/* Pure Canvas2D 60fps Deep-Space Observatory Backdrop (Zero WebGL Overhead) */}
       <OverviewSpaceBackdrop />
 
-      {/* Main Editorial Observatory Container */}
+      {/* Main Editorial Observatory Container (Full 100% width — floating overlay sidebar causes zero layout shift) */}
       <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-col gap-10 px-4 pt-4 pb-20 sm:px-6 lg:px-10">
         {/* === 1. TOP LIVE OBSERVATORY TELEMETRY TICKER === */}
-        <header className="pl-12 sm:pl-14">
-          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-white/10 bg-[#070b14]/82 px-4 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl">
+        <header className="pl-28 2xl:pl-0">
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-white/12 bg-[#050811]/88 px-4 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_44px_rgba(0,0,0,0.72)] backdrop-blur-xl">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-[10.5px] tabular-nums">
               <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
@@ -657,7 +756,7 @@ function HomePage() {
             </div>
 
             <div className="hidden font-mono text-[10px] tracking-[0.12em] text-slate-400 uppercase xl:block">
-              6 SCALES · 6,488 EXOPLANETS · 750+ SPACECRAFT · 4.5B YRS EARTH HISTORY
+              7 MODULES · 6,488 EXOPLANETS · 750+ SPACECRAFT · 4.5B YRS EARTH HISTORY
             </div>
           </div>
         </header>
@@ -759,45 +858,84 @@ function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {POWERS_OF_TEN_MODULES.map((mod) => (
-              <Link
-                key={mod.id}
-                to={mod.to}
-                onMouseEnter={() => setHoveredScaleId(mod.id)}
-                onMouseLeave={() => setHoveredScaleId(null)}
-                className={`group relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#070b14]/82 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 ${mod.accentBorder} ${mod.accentGlow}`}
-              >
-                {/* Bespoke Minimalist SVG Visual Centerpiece */}
-                <div className="mb-4 h-24 w-full overflow-hidden rounded-xl border border-white/[0.06] bg-[#04070e]/90">
-                  <ModuleMotif id={mod.id} />
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-base font-bold tracking-tight text-white">
-                    {mod.title}
-                  </h3>
-                  <span
-                    className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider ${mod.badgeClass}`}
-                  >
-                    {mod.scale}
-                  </span>
-                </div>
-
-                <p className="mt-2 flex-1 text-xs leading-relaxed text-slate-300">
-                  {mod.summary}
-                </p>
-
-                <div
-                  className={`mt-4 flex items-center justify-between border-t border-white/[0.07] pt-3 font-mono text-[10.5px] font-semibold tracking-wider uppercase transition-colors ${mod.ctaClass}`}
+            {POWERS_OF_TEN_MODULES.map((mod) =>
+              mod.isWideObservatory ? (
+                <Link
+                  key={mod.id}
+                  to={mod.to}
+                  onMouseEnter={() => setHoveredScaleId(mod.id)}
+                  onMouseLeave={() => setHoveredScaleId(null)}
+                  className={`group relative flex flex-col gap-4 overflow-hidden rounded-2xl border border-white/12 bg-[#050811]/88 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_44px_rgba(0,0,0,0.72)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 sm:col-span-2 lg:col-span-3 lg:flex-row lg:items-center lg:gap-6 ${mod.accentBorder} ${mod.accentGlow}`}
                 >
-                  <span>Launch Workspace</span>
-                  <ArrowUpRight
-                    size={14}
-                    className="transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                  />
-                </div>
-              </Link>
-            ))}
+                  <div className="h-24 w-full shrink-0 overflow-hidden rounded-xl border border-white/[0.06] bg-[#04070e]/90 lg:w-72">
+                    <ModuleMotif id={mod.id} />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h3 className="text-base font-bold tracking-tight text-white">
+                        {mod.title}
+                      </h3>
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider uppercase ${mod.badgeClass}`}
+                      >
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                        <span>{mod.scale}</span>
+                      </span>
+                    </div>
+                    <p className="mt-2 max-w-2xl text-xs leading-relaxed text-slate-300">
+                      {mod.summary}
+                    </p>
+                  </div>
+                  <div
+                    className={`flex shrink-0 items-center gap-2 font-mono text-[10.5px] font-semibold tracking-wider uppercase transition-colors ${mod.ctaClass}`}
+                  >
+                    <span>Open Observatory</span>
+                    <ArrowUpRight
+                      size={14}
+                      className="transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                    />
+                  </div>
+                </Link>
+              ) : (
+                <Link
+                  key={mod.id}
+                  to={mod.to}
+                  onMouseEnter={() => setHoveredScaleId(mod.id)}
+                  onMouseLeave={() => setHoveredScaleId(null)}
+                  className={`group relative flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#050811]/88 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_44px_rgba(0,0,0,0.72)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 ${mod.accentBorder} ${mod.accentGlow}`}
+                >
+                  {/* Bespoke Minimalist SVG Visual Centerpiece */}
+                  <div className="mb-4 h-24 w-full overflow-hidden rounded-xl border border-white/[0.06] bg-[#04070e]/90">
+                    <ModuleMotif id={mod.id} />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-bold tracking-tight text-white">
+                      {mod.title}
+                    </h3>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider ${mod.badgeClass}`}
+                    >
+                      {mod.scale}
+                    </span>
+                  </div>
+
+                  <p className="mt-2 flex-1 text-xs leading-relaxed text-slate-300">
+                    {mod.summary}
+                  </p>
+
+                  <div
+                    className={`mt-4 flex items-center justify-between border-t border-white/[0.07] pt-3 font-mono text-[10.5px] font-semibold tracking-wider uppercase transition-colors ${mod.ctaClass}`}
+                  >
+                    <span>Launch Workspace</span>
+                    <ArrowUpRight
+                      size={14}
+                      className="transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                    />
+                  </div>
+                </Link>
+              )
+            )}
           </div>
         </section>
 
@@ -829,25 +967,46 @@ function HomePage() {
               return (
                 <div
                   key={card.id}
-                  className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#070b14]/82 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl transition-colors duration-150 hover:border-white/20"
+                  className={`group flex flex-col justify-between rounded-2xl border border-white/12 bg-[#050811]/88 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_44px_rgba(0,0,0,0.72)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 ${card.hoverBorder}`}
                 >
                   <div>
-                    <div className="mb-3 flex items-center gap-2">
-                      <Icon size={14} className={`shrink-0 ${card.accent}`} />
-                      <span className="font-mono text-[9.5px] font-semibold tracking-[0.14em] text-slate-300 uppercase">
+                    {/* 1. Live 60fps Canvas2D Micro-Simulation Viewport (IntersectionObserver gated) */}
+                    <div className="relative mb-3.5 h-[132px] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-[#03060d]">
+                      <PhysicsMicroVisual id={card.id} />
+                    </div>
+
+                    {/* 2. Compact Title + Equation Pill */}
+                    <div className="mb-2 flex items-center gap-1.5">
+                      <Icon size={13} className={`shrink-0 ${card.accent}`} />
+                      <h3 className="truncate font-mono text-[9.5px] font-semibold tracking-[0.13em] text-slate-200 uppercase">
                         {card.label}
-                      </span>
+                      </h3>
                     </div>
 
                     <div
-                      className={`mb-3 rounded-xl border px-3 py-2.5 font-mono text-xs font-bold tracking-tight tabular-nums ${card.eqBg}`}
+                      className={`mb-2.5 inline-flex max-w-full items-center rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold tracking-tight tabular-nums ${card.eqBg}`}
                     >
-                      {card.equation}
+                      <span className="truncate">{card.equation}</span>
                     </div>
 
+                    {/* 3. Concise 1-Sentence Explanation */}
                     <p className="text-[11.5px] leading-relaxed text-slate-400">
                       {card.description}
                     </p>
+                  </div>
+
+                  {/* Direct Deep-Link Action */}
+                  <div className="mt-3.5 border-t border-white/[0.07] pt-2.5">
+                    <Link
+                      to={card.deepLinkTo}
+                      className={`inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider uppercase transition-colors duration-150 ${card.ctaClass}`}
+                    >
+                      <span>{card.deepLinkLabel}</span>
+                      <ArrowRight
+                        size={11}
+                        className="transition-transform duration-150 group-hover:translate-x-0.5"
+                      />
+                    </Link>
                   </div>
                 </div>
               );
@@ -938,7 +1097,7 @@ function HomePage() {
             <>
               {/* Featured Lead Story Card */}
               {leadStory && (
-                <article className="group relative overflow-hidden rounded-2xl border border-white/12 bg-[#070b14]/88 shadow-[0_20px_50px_rgba(0,0,0,0.45)] backdrop-blur-xl transition-all duration-150 hover:border-sky-400/45">
+                <article className="group relative overflow-hidden rounded-2xl border border-white/12 bg-[#050811]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_44px_rgba(0,0,0,0.72)] backdrop-blur-xl transition-all duration-150 hover:border-sky-400/45">
                   <div className="grid grid-cols-1 lg:grid-cols-12">
                     {/* Hero Image with Dark Editorial Scrim */}
                     <div className="relative min-h-[220px] overflow-hidden bg-[#04070e] lg:col-span-7 lg:min-h-[320px]">
@@ -1031,7 +1190,7 @@ function HomePage() {
                     return (
                       <article
                         key={story.id}
-                        className="group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#070b14]/82 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 hover:border-white/25"
+                        className="group flex flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#050811]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_14px_44px_rgba(0,0,0,0.72)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 hover:border-white/25"
                       >
                         <a
                           href={story.url}

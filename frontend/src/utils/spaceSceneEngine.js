@@ -104,7 +104,7 @@ export function createSpaceSceneEngine(container, callbacks) {
   } = callbacks;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#020409");
+  scene.background = new THREE.Color("#000000");
 
   const width = Math.max(1, container.clientWidth);
   const height = Math.max(1, container.clientHeight);
@@ -116,10 +116,11 @@ export function createSpaceSceneEngine(container, callbacks) {
     antialias: true,
     powerPreference: "high-performance",
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.14;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   container.appendChild(renderer.domElement);
 
@@ -128,7 +129,7 @@ export function createSpaceSceneEngine(container, callbacks) {
   const loadPhotoTex = (key, isColor = true) => {
     const url = SPACE_TEXTURE_URLS[key];
     const tex = texLoader.load(url);
-    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.anisotropy = maxAniso;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -139,25 +140,34 @@ export function createSpaceSceneEngine(container, callbacks) {
   const envRt = createSpaceEnvironmentMap(renderer);
   scene.environment = envRt.texture;
 
-  // Post-processing pipeline: RenderPass + high-threshold UnrealBloomPass (1.15 -> ONLY the Sun blooms, zero planet haze!) + OutputPass
-  const composer = new EffectComposer(renderer);
+  // WebGL2 HDR MSAA render target (samples: 4 + HalfFloatType) for razor-sharp orbit hairlines, horizons & smooth ACES roll-off
+  const msaaTarget = new THREE.WebGLRenderTarget(
+    Math.round(width * pixelRatio),
+    Math.round(height * pixelRatio),
+    {
+      type: THREE.HalfFloatType,
+      samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+    }
+  );
+  const composer = new EffectComposer(renderer, msaaTarget);
+  composer.setPixelRatio(pixelRatio);
   const renderPass = new RenderPass(scene, camera);
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(width, height),
-    0.42, // refined optical corona glow
-    0.55, // tight radius
-    1.15  // strict threshold: planets & moons stay razor-sharp with zero blown-out edge smudge
+    0.34, // restrained tight optical glow
+    0.48, // crisp radius
+    1.08  // strict HDR threshold: only solar corona & trajectory cores bloom, zero planet wash
   );
   const outputPass = new OutputPass();
   composer.addPass(renderPass);
   composer.addPass(bloomPass);
   composer.addPass(outputPass);
 
-  // Dramatic NASA-style solar illumination: strong Sun PointLight + ultra-low 0.035 ambient for crisp crescent terminators
-  const sunLight = new THREE.PointLight("#fff8eb", 3.6, 0, 0);
+  // Dramatic NASA-style solar illumination: strong Sun PointLight + ultra-low 0.045 ambient for crisp crescent terminators
+  const sunLight = new THREE.PointLight("#fff8eb", 3.85, 0, 0);
   sunLight.position.set(0, 0, 0);
   scene.add(sunLight);
-  scene.add(new THREE.AmbientLight("#4c648e", 0.035));
+  scene.add(new THREE.AmbientLight("#4c648e", 0.045));
 
   const circularPointTex = createCircularStarTexture();
 
@@ -344,10 +354,15 @@ export function createSpaceSceneEngine(container, callbacks) {
     scene.add(group);
     bodyGroups.set(body.id, group);
 
-    const segs =
-      body.id === "earth" || body.id === "sun" || body.id === "jupiter" || body.id === "saturn"
+      const segs =
+      body.id === "earth" ||
+      body.id === "sun" ||
+      body.id === "jupiter" ||
+      body.id === "saturn" ||
+      body.id === "mars" ||
+      body.id === "moon"
         ? 64
-        : 48;
+        : 56;
 
     // Irregular potato-shaped geometry for Phobos, Deimos & small dwarf-planet moons; triaxial Haumea
     let geo;
@@ -405,7 +420,7 @@ export function createSpaceSceneEngine(container, callbacks) {
         body.id === "venus" ||
         body.id === "uranus" ||
         body.id === "neptune";
-      // Real photographic albedo + luminance bumpMap so craters/ridges catch raking terminator sunlight!
+      // Linear bump map for physically accurate surface relief without sRGB gamma distortion
       const bumpScale = isGasGiant
         ? 0.0
         : body.id === "mars"
@@ -421,7 +436,8 @@ export function createSpaceSceneEngine(container, callbacks) {
         envMapIntensity: 0.04,
       };
       if (bumpScale > 0) {
-        matOpts.bumpMap = photoMap;
+        const linearBumpMap = loadPhotoTex(texKey, false);
+        matOpts.bumpMap = linearBumpMap;
         matOpts.bumpScale = bumpScale;
       }
       mat = new THREE.MeshStandardMaterial(matOpts);

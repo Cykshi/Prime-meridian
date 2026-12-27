@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronDown,
@@ -46,19 +46,21 @@ import { createSpaceAudioEngine } from "../utils/spaceAudioEngine";
 import OuterSpaceInspector from "../components/OuterSpaceInspector";
 
 const GLASS_SURFACE = {
-  background: "rgba(8, 12, 22, 0.56)",
-  backdropFilter: "blur(22px) saturate(140%)",
-  WebkitBackdropFilter: "blur(22px) saturate(140%)",
-  border: "1px solid rgba(255, 255, 255, 0.09)",
-  boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
+  background: "rgba(5, 8, 17, 0.88)",
+  backdropFilter: "blur(24px) saturate(145%)",
+  WebkitBackdropFilter: "blur(24px) saturate(145%)",
+  border: "1px solid rgba(255, 255, 255, 0.12)",
+  boxShadow:
+    "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.72)",
 };
 
 const DOCK_SURFACE = {
-  background: "rgba(8, 12, 22, 0.62)",
-  backdropFilter: "blur(22px) saturate(140%)",
-  WebkitBackdropFilter: "blur(22px) saturate(140%)",
-  border: "1px solid rgba(255, 255, 255, 0.1)",
-  boxShadow: "0 18px 46px rgba(0, 0, 0, 0.52)",
+  background: "rgba(5, 8, 17, 0.88)",
+  backdropFilter: "blur(24px) saturate(145%)",
+  WebkitBackdropFilter: "blur(24px) saturate(145%)",
+  border: "1px solid rgba(255, 255, 255, 0.12)",
+  boxShadow:
+    "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.72)",
 };
 
 const ACTIVE_PILL = {
@@ -135,6 +137,8 @@ function formatEta(sec) {
 
 function OuterSpacePage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkAppliedRef = useRef("");
   const mountRef = useRef(null);
   const engineRef = useRef(null);
   const searchBoxRef = useRef(null);
@@ -383,6 +387,48 @@ function OuterSpacePage() {
   const handleOpenSolarSystem = useCallback(() => {
     navigate("/space");
   }, [navigate]);
+
+  // Deep-link handler for URL query params from Overview's "Built on Real Physics" cards:
+  //   /space/outer-space?focus=sagittarius-a | /space/outer-space?focus=trappist-1&viewSystem=true&greenBelt=true
+  useEffect(() => {
+    const queryKey = searchParams.toString();
+    if (!queryKey || deepLinkAppliedRef.current === queryKey) return undefined;
+
+    const focusParam = (searchParams.get("focus") || "").trim().toLowerCase();
+    const wantViewSystem = searchParams.get("viewSystem") === "true";
+    const wantGreenBelt = searchParams.get("greenBelt") === "true";
+
+    if (!focusParam && !wantViewSystem && !wantGreenBelt) return undefined;
+
+    const timer = window.setTimeout(() => {
+      if (!engineRef.current) return;
+      deepLinkAppliedRef.current = queryKey;
+
+      if (wantGreenBelt) {
+        setLayers((prev) => ({ ...prev, habitableZone: true }));
+      }
+
+      if (focusParam) {
+        const directObj =
+          getObjectById(focusParam) ||
+          OUTER_SPACE_OBJECTS.find(
+            (o) =>
+              o.id.toLowerCase() === focusParam ||
+              o.name.toLowerCase().includes(focusParam)
+          );
+        const resolvedId = directObj?.id || focusParam;
+        if (wantViewSystem) {
+          handleViewSystem(resolvedId);
+        } else {
+          handleFlyTo(resolvedId, { openInspector: true });
+        }
+      }
+
+      setSearchParams({}, { replace: true });
+    }, 240);
+
+    return () => window.clearTimeout(timer);
+  }, [searchParams, setSearchParams, getObjectById, handleFlyTo, handleViewSystem]);
 
   const handleReturnToOuterSpace = useCallback(() => {
     engineRef.current?.exitStarSystem();
@@ -653,7 +699,7 @@ function OuterSpacePage() {
       )}
 
       {/* Top-Left Universal Search Bar (z-60) + Quick-Jump Bar */}
-      <div className="pointer-events-none fixed top-4 right-4 left-16 z-40 flex flex-col items-start gap-2 md:right-[24rem]">
+      <div className="pointer-events-none fixed top-4 right-4 left-16 z-40 flex flex-col items-start gap-2 md:right-auto md:w-[calc(100vw-440px)] md:max-w-[calc(100vw-420px)]">
         <div ref={searchBoxRef} className="pointer-events-auto relative z-50 w-full max-w-md">
           <div
             style={GLASS_SURFACE}
@@ -781,7 +827,7 @@ function OuterSpacePage() {
 
       {/* Live Gravitational Time Dilation Mini Pill (Centered above dock when orbiting a Black Hole) */}
       {!flightState.inFlight && bhTelemetry?.active && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+        <div className="pointer-events-none fixed inset-x-4 bottom-[84px] z-30 flex justify-center">
           <div
             style={DOCK_SURFACE}
             className="pointer-events-auto flex items-center gap-2.5 rounded-full border-amber-400/25 px-3.5 py-1.5 text-[11px]"
@@ -812,7 +858,7 @@ function OuterSpacePage() {
 
       {/* Floating Live Cosmic Transit Pill (Shown directly above bottom dock ONLY during flight) */}
       {flightState.inFlight && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+        <div className="pointer-events-none fixed inset-x-4 bottom-[84px] z-30 flex justify-center">
           <div
             style={DOCK_SURFACE}
             className="pointer-events-auto relative flex items-center gap-3 overflow-hidden rounded-full px-4 py-1.5 text-xs"
@@ -846,7 +892,7 @@ function OuterSpacePage() {
       <div className="pointer-events-none fixed inset-x-4 bottom-4 z-20 flex justify-center">
         <div
           style={DOCK_SURFACE}
-          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl px-2.5 py-1.5 2xl:gap-1.5 2xl:px-3 2xl:py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           <div className="flex shrink-0 items-center gap-1">
             {LAYER_TOGGLES.map(({ id, label, Icon, isHz }) => {
@@ -858,7 +904,7 @@ function OuterSpacePage() {
                   onClick={() => handleToggleLayer(id)}
                   aria-pressed={active}
                   style={active ? (isHz ? ACTIVE_HZ_PILL : ACTIVE_PILL) : undefined}
-                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2 py-1.5 font-mono text-[9.5px] font-semibold tracking-wider transition-colors 2xl:gap-1.5 2xl:px-2.5 2xl:text-[10px] ${
                     active
                       ? isHz
                         ? "text-emerald-100"
@@ -1015,7 +1061,7 @@ function OuterSpacePage() {
       ) : (
         <div
           ref={panelRef}
-          className="pointer-events-none fixed top-4 right-4 bottom-24 z-20 flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col"
+          className="pointer-events-none fixed top-4 right-4 z-20 flex h-[calc(100vh-140px)] max-h-[calc(100vh-140px)] w-[22rem] max-w-[calc(100vw-2rem)] flex-col"
         >
           {selectedObj ? (
             <OuterSpaceInspector

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -60,19 +60,21 @@ import { createSpaceAudioEngine } from "../utils/spaceAudioEngine";
 import SpaceObjectInspector from "../components/SpaceObjectInspector";
 
 const GLASS_SURFACE = {
-  background: "rgba(8, 12, 22, 0.56)",
-  backdropFilter: "blur(22px) saturate(140%)",
-  WebkitBackdropFilter: "blur(22px) saturate(140%)",
-  border: "1px solid rgba(255, 255, 255, 0.09)",
-  boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
+  background: "rgba(5, 8, 17, 0.88)",
+  backdropFilter: "blur(24px) saturate(145%)",
+  WebkitBackdropFilter: "blur(24px) saturate(145%)",
+  border: "1px solid rgba(255, 255, 255, 0.12)",
+  boxShadow:
+    "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.72)",
 };
 
 const DOCK_SURFACE = {
-  background: "rgba(8, 12, 22, 0.62)",
-  backdropFilter: "blur(22px) saturate(140%)",
-  WebkitBackdropFilter: "blur(22px) saturate(140%)",
-  border: "1px solid rgba(255, 255, 255, 0.1)",
-  boxShadow: "0 18px 46px rgba(0, 0, 0, 0.52)",
+  background: "rgba(5, 8, 17, 0.88)",
+  backdropFilter: "blur(24px) saturate(145%)",
+  WebkitBackdropFilter: "blur(24px) saturate(145%)",
+  border: "1px solid rgba(255, 255, 255, 0.12)",
+  boxShadow:
+    "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.72)",
 };
 
 const LAYER_TOGGLES = [
@@ -221,6 +223,8 @@ function getParentDisplayName(parentId) {
 
 function SpaceOrbitalPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkAppliedRef = useRef("");
   const mountRef = useRef(null);
   const engineRef = useRef(null);
   const searchBoxRef = useRef(null);
@@ -591,6 +595,62 @@ function SpaceOrbitalPage() {
   const handleExitReplay = useCallback(() => {
     engineRef.current?.stopMissionReplay({ parkAtTarget: true });
   }, []);
+
+  // Deep-link handler for URL query params from Overview's "Built on Real Physics" cards:
+  //   /space?focus=mangalyaan&replay=true | /space?greenBelt=true | /space?ephemeris=true
+  useEffect(() => {
+    const queryKey = searchParams.toString();
+    if (!queryKey || deepLinkAppliedRef.current === queryKey) return undefined;
+
+    const focusParam = (searchParams.get("focus") || "").trim().toLowerCase();
+    const wantReplay = searchParams.get("replay") === "true";
+    const wantGreenBelt = searchParams.get("greenBelt") === "true";
+    const wantEphemeris = searchParams.get("ephemeris") === "true";
+
+    if (!focusParam && !wantReplay && !wantGreenBelt && !wantEphemeris) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (!engineRef.current) return;
+      deepLinkAppliedRef.current = queryKey;
+
+      if (wantGreenBelt) {
+        setLayers((prev) => ({ ...prev, habitableZone: true }));
+      }
+      if (wantEphemeris) {
+        setDateScrubberOpen(true);
+      }
+
+      if (focusParam) {
+        const matched =
+          objectById.get(focusParam) ||
+          allObjects.find(
+            (o) =>
+              o.id.toLowerCase() === focusParam ||
+              o.name.toLowerCase().includes(focusParam)
+          );
+        if (matched) {
+          setSelectedId(matched.id);
+          if (matched.parentId && BODY_BY_ID.has(matched.parentId)) {
+            setFocusBodyId(matched.parentId);
+            setPanelViewMode("sector");
+          }
+          setPanelCollapsed(false);
+          if (wantReplay) {
+            setDateScrubberOpen(false);
+            engineRef.current.startMissionReplay(matched);
+          } else {
+            engineRef.current.flyTo(matched.id);
+          }
+        }
+      }
+
+      setSearchParams({}, { replace: true });
+    }, 240);
+
+    return () => window.clearTimeout(timer);
+  }, [searchParams, setSearchParams, objectById, allObjects]);
 
   // Fly straight to any celestial body (drilling into its sector list) or spacecraft/meteor (opening its inspector)
   const handleFlyTo = useCallback((targetId, { inspect = false } = {}) => {
@@ -982,7 +1042,7 @@ function SpaceOrbitalPage() {
       )}
 
       {/* Top-Left / Center Universal Search Bar + Single-Row Quick Jump Strip */}
-      <div className="pointer-events-none fixed top-4 right-4 left-16 z-40 flex flex-col items-start gap-2 md:right-[24rem]">
+      <div className="pointer-events-none fixed top-4 right-4 left-16 z-40 flex flex-col items-start gap-2 md:right-auto md:w-[calc(100vw-440px)] md:max-w-[calc(100vw-420px)]">
         <div
           ref={searchBoxRef}
           className="pointer-events-auto relative z-50 w-full max-w-md"
@@ -1097,8 +1157,8 @@ function SpaceOrbitalPage() {
       </div>
 
       {/* Compact Floating Transit Telemetry Pill (Shown directly above bottom dock ONLY during flight) */}
-      {flightState.inFlight && !replayState?.active && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+      {flightState.inFlight && !replayState?.active && !dateScrubberOpen && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[84px] z-30 flex justify-center">
           <div
             style={DOCK_SURFACE}
             className="pointer-events-auto relative flex items-center gap-3 overflow-hidden rounded-full px-4 py-1.5 text-xs"
@@ -1130,7 +1190,7 @@ function SpaceOrbitalPage() {
 
       {/* Directed Cinematic Mission Trajectory Replay HUD (Live Vis-Viva, Laplace SOI & Decoupled Time-Scale) */}
       {replayState?.active && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+        <div className="pointer-events-none fixed inset-x-4 bottom-[84px] z-30 flex justify-center">
           <div
             style={DOCK_SURFACE}
             className="pointer-events-auto w-full max-w-3xl rounded-2xl border-amber-400/25 px-4 py-3 text-xs shadow-2xl"
@@ -1281,7 +1341,7 @@ function SpaceOrbitalPage() {
 
       {/* Historical Ephemeris Date Scrubber Popover (Anchored cleanly above bottom dock) */}
       {dateScrubberOpen && !replayState?.active && (
-        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+        <div className="pointer-events-none fixed inset-x-4 bottom-[84px] z-30 flex justify-center">
           <div
             ref={datePopoverRef}
             style={SEARCH_DROPDOWN_SURFACE}
@@ -1397,7 +1457,7 @@ function SpaceOrbitalPage() {
       <div className="pointer-events-none fixed inset-x-4 bottom-4 z-20 flex justify-center">
         <div
           style={DOCK_SURFACE}
-          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl px-2.5 py-1.5 2xl:gap-1.5 2xl:px-3 2xl:py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {/* Scene Layer Toggles: Orbits, Green Belt, Labels, Satellites, Debris, Meteors, Belts */}
           <div className="flex shrink-0 items-center gap-1">
@@ -1410,7 +1470,7 @@ function SpaceOrbitalPage() {
                   onClick={() => handleToggleLayer(id)}
                   aria-pressed={active}
                   style={active ? (isHz ? ACTIVE_HZ_PILL : ACTIVE_PILL) : undefined}
-                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2 py-1.5 font-mono text-[9.5px] font-semibold tracking-wider transition-colors 2xl:gap-1.5 2xl:px-2.5 2xl:text-[10px] ${
                     active
                       ? isHz
                         ? "text-emerald-100"
@@ -1603,7 +1663,7 @@ function SpaceOrbitalPage() {
       ) : (
         <div
           ref={panelRef}
-          className="pointer-events-none fixed top-4 right-4 bottom-24 z-20 flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col"
+          className="pointer-events-none fixed top-4 right-4 z-20 flex h-[calc(100vh-140px)] max-h-[calc(100vh-140px)] w-[22rem] max-w-[calc(100vw-2rem)] flex-col"
         >
           {selectedObj ? (
             <SpaceObjectInspector

@@ -202,7 +202,7 @@ function SidebarSection({
   );
 }
 
-function Sidebar({ isOpen, onToggle, onClose }) {
+function Sidebar({ isOpen, isOverview = false, onToggle, onClose }) {
   const { pathname } = useLocation();
   const [openSectionId, setOpenSectionId] = useState(() =>
     getSectionIdForPath(pathname)
@@ -238,24 +238,38 @@ function Sidebar({ isOpen, onToggle, onClose }) {
 
   return (
     <>
-      {!isOpen && (
-        <button
-          type="button"
-          onClick={onToggle}
-          title="Open sidebar"
-          aria-label="Open navigation sidebar"
-          style={SIDEBAR_GLASS_STYLE}
-          className="pointer-events-auto fixed top-4 left-4 z-50 flex items-center justify-center rounded-xl p-2 text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
-        >
-          <PanelLeftOpen size={17} strokeWidth={1.5} />
-        </button>
-      )}
+      {!isOpen &&
+        (isOverview ? (
+          <button
+            type="button"
+            onClick={onToggle}
+            title="Open navigation menu"
+            aria-label="Open navigation menu"
+            className="pointer-events-auto fixed top-4 left-4 z-50 inline-flex cursor-pointer items-center gap-2 rounded-xl border border-cyan-400/35 bg-[#070b14]/90 px-3.5 py-2 font-mono text-[11px] font-semibold tracking-[0.16em] text-slate-100 uppercase shadow-[0_8px_28px_rgba(0,0,0,0.6)] backdrop-blur-xl transition-all duration-150 hover:border-cyan-400/70 hover:bg-[#0b1222]/95 hover:text-white active:scale-[0.98]"
+          >
+            <PanelLeftOpen size={15} strokeWidth={1.75} className="text-cyan-300" />
+            <span>MENU</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggle}
+            title="Open sidebar"
+            aria-label="Open navigation sidebar"
+            style={SIDEBAR_GLASS_STYLE}
+            className="pointer-events-auto fixed top-4 left-4 z-50 flex cursor-pointer items-center justify-center rounded-xl p-2 text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <PanelLeftOpen size={17} strokeWidth={1.5} />
+          </button>
+        ))}
 
-      {/* Subtle backdrop — closes drawer on outside click; pointer-events-none when closed */}
+      {/* Dark backdrop — clicking anywhere outside the floating drawer smoothly collapses it */}
       <div
         aria-hidden="true"
         onClick={onClose}
-        className={`fixed inset-0 z-40 bg-black/15 transition-opacity duration-200 ease-out ${
+        className={`fixed inset-0 z-40 transition-opacity duration-200 ease-out ${
+          isOverview ? "bg-black/50 backdrop-blur-[2px]" : "bg-black/15"
+        } ${
           isOpen
             ? "pointer-events-auto opacity-100"
             : "pointer-events-none opacity-0"

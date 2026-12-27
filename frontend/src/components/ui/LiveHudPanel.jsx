@@ -9,13 +9,12 @@ import {
 } from "lucide-react";
 
 const HUD_PANEL_GLASS_STYLE = {
-  background:
-    "radial-gradient(circle at 100% 0%, rgba(56, 189, 248, 0.11), transparent 55%), linear-gradient(165deg, rgba(8, 17, 31, 0.52) 0%, rgba(4, 9, 18, 0.44) 60%, rgba(7, 15, 28, 0.52) 100%)",
-  backdropFilter: "blur(20px) saturate(150%)",
-  WebkitBackdropFilter: "blur(20px) saturate(150%)",
-  border: "1px solid rgba(125, 211, 252, 0.18)",
+  background: "rgba(5, 8, 17, 0.88)",
+  backdropFilter: "blur(24px) saturate(145%)",
+  WebkitBackdropFilter: "blur(24px) saturate(145%)",
+  border: "1px solid rgba(255, 255, 255, 0.12)",
   boxShadow:
-    "inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 20px 56px rgba(0, 0, 0, 0.48)",
+    "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.72)",
 };
 
 function useShrinkOnOutsideClick(ref, active, onShrink) {
@@ -130,7 +129,7 @@ function LiveHudPanel({
   }
 
   return (
-    <div className="pointer-events-none fixed top-4 right-4 bottom-8 z-20 flex w-84 max-w-[calc(100vw-2rem)] flex-col gap-3">
+    <div className="pointer-events-none fixed top-4 right-4 z-20 flex h-[calc(100vh-140px)] max-h-[calc(100vh-140px)] w-84 max-w-[calc(100vw-2rem)] flex-col gap-3">
       <aside
         ref={panelRef}
         style={HUD_PANEL_GLASS_STYLE}

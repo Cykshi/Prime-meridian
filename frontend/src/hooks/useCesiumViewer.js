@@ -1626,12 +1626,13 @@ export function useCesiumViewer(
       };
       canvasEl.addEventListener("webglcontextlost", handleContextLost, false);
       canvasEl.addEventListener("webglcontextrestored", handleContextRestored, false);
-      // Cap HiDPI fill-rate & disable unused heavy WebGL passes for steady 60fps
-      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
-      viewer.scene.globe.maximumScreenSpaceError = 2.5;
+      // Crisp HiDPI rendering + FXAA anti-aliasing for sharp borders, coastlines, trade routes & pins
+      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.75);
+      viewer.scene.globe.maximumScreenSpaceError = 2.0;
       viewer.scene.fog.enabled = false;
+      viewer.scene.highDynamicRange = true;
       if (viewer.scene.postProcessStages?.fxaa) {
-        viewer.scene.postProcessStages.fxaa.enabled = false;
+        viewer.scene.postProcessStages.fxaa.enabled = true;
       }
       baseLayerRef.current =
         viewer.imageryLayers.length > 0 ? viewer.imageryLayers.get(0) : null;
@@ -2452,19 +2453,23 @@ export function useCesiumViewer(
       if (globeStyle === "ancient-satellite") {
         // Aged vellum/parchment & muted antique slate-blue oceans on real 3D satellite relief
         baseLayerRef.current.brightness = 0.48;
-        baseLayerRef.current.contrast = 1.16;
+        baseLayerRef.current.contrast = 1.2;
         baseLayerRef.current.saturation = 0.2;
+        baseLayerRef.current.gamma = 0.98;
         baseLayerRef.current.hue = 0.06;
       } else if (globeStyle === "modern-orbital") {
-        // Darkened base beneath NASA VIIRS Black Marble Night Lights when Night Lights is toggled ON
-        baseLayerRef.current.brightness = 0.3;
-        baseLayerRef.current.contrast = 1.08;
-        baseLayerRef.current.saturation = 0.45;
+        // Darkened rich navy-cobalt base beneath NASA VIIRS Black Marble Night Lights
+        baseLayerRef.current.brightness = 0.34;
+        baseLayerRef.current.contrast = 1.12;
+        baseLayerRef.current.saturation = 0.65;
+        baseLayerRef.current.gamma = 0.96;
         baseLayerRef.current.hue = 0;
       } else {
+        // Atmosphere & standard satellite Earth: rich navy-cobalt oceans & crisp continental relief
         baseLayerRef.current.brightness = 1.0;
-        baseLayerRef.current.contrast = 1.0;
-        baseLayerRef.current.saturation = 1.0;
+        baseLayerRef.current.contrast = 1.12;
+        baseLayerRef.current.saturation = 1.14;
+        baseLayerRef.current.gamma = 0.97;
         baseLayerRef.current.hue = 0;
       }
     }
@@ -2499,9 +2504,10 @@ export function useCesiumViewer(
         viewer.scene.skyAtmosphere.saturationShift = 0.08;
         viewer.scene.skyAtmosphere.brightnessShift = 0.04;
       } else {
-        viewer.scene.skyAtmosphere.brightnessShift = 0;
-        viewer.scene.skyAtmosphere.saturationShift = 0;
-        viewer.scene.skyAtmosphere.hueShift = 0;
+        // Luminous Rayleigh-blue horizon limb for Atmosphere & standard satellite Earth
+        viewer.scene.skyAtmosphere.hueShift = 0.02;
+        viewer.scene.skyAtmosphere.saturationShift = 0.08;
+        viewer.scene.skyAtmosphere.brightnessShift = 0.04;
       }
     }
 
@@ -2521,6 +2527,9 @@ export function useCesiumViewer(
               Math.min(1, viewer.imageryLayers.length)
             );
             layer.alpha = 1.0;
+            layer.contrast = 1.08;
+            layer.saturation = 1.1;
+            layer.gamma = 0.98;
             layer.magnificationFilter = TextureMagnificationFilter.LINEAR;
             layer.minificationFilter = TextureMinificationFilter.LINEAR;
             natGeoBaseLayerRef.current = layer;
@@ -2732,9 +2741,11 @@ export function useCesiumViewer(
 
     const applyColorGrading = (layer) => {
       if (isImpactRunningRef.current) return;
+      // Boost geological landmass/deep-ocean separation cleanly while respecting era profiles
       layer.brightness = blendBrightness;
-      layer.contrast = blendContrast;
-      layer.saturation = blendSaturation;
+      layer.contrast = Number((blendContrast * 1.1).toFixed(3));
+      layer.saturation = Number((blendSaturation * 1.06).toFixed(3));
+      layer.gamma = 0.98;
       layer.hue = blendHue;
     };
 

@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { Outlet } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Outlet, useLocation } from "react-router-dom";
 import Sidebar from "../components/navigation/Sidebar";
 
 const SIDEBAR_STORAGE_KEY = "pm_sidebar_open";
@@ -7,9 +7,9 @@ const SIDEBAR_STORAGE_KEY = "pm_sidebar_open";
 function readSavedSidebarOpen() {
   try {
     const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
-    return saved === null ? true : saved === "true";
+    return saved === null ? false : saved === "true";
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -22,7 +22,24 @@ function saveSidebarOpen(nextOpen) {
 }
 
 function AppShell() {
-  const [sidebarOpen, setSidebarOpen] = useState(readSavedSidebarOpen);
+  const { pathname } = useLocation();
+  const isOverview = pathname === "/";
+  const prevPathRef = useRef(pathname);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    pathname === "/" ? false : readSavedSidebarOpen()
+  );
+
+  // Start collapsed whenever landing on Overview so the hero, physics cards & news grid span 100% width
+  useEffect(() => {
+    if (prevPathRef.current !== pathname) {
+      prevPathRef.current = pathname;
+      if (pathname === "/") {
+        const id = window.requestAnimationFrame(() => setSidebarOpen(false));
+        return () => window.cancelAnimationFrame(id);
+      }
+    }
+    return undefined;
+  }, [pathname]);
 
   const handleToggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => {
@@ -44,9 +61,10 @@ function AppShell() {
         <Outlet context={{ sidebarOpen }} />
       </main>
 
-      {/* Pure fixed overlay drawer layer floating cleanly above the Cesium globe and all HUDs */}
+      {/* Pure fixed overlay drawer floating cleanly above Overview and all 3D globes */}
       <Sidebar
         isOpen={sidebarOpen}
+        isOverview={isOverview}
         onToggle={handleToggleSidebar}
         onClose={handleCloseSidebar}
       />

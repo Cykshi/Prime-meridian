@@ -109,26 +109,37 @@ export function createOuterSpaceEngine(container, callbacks) {
     antialias: true,
     powerPreference: "high-performance",
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = 1.12;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   container.appendChild(renderer.domElement);
 
-  const composer = new EffectComposer(renderer);
+  // WebGL2 HDR MSAA render target (samples: 4 + HalfFloatType) for crisp orbital rings, horizons & filmic HDR roll-off
+  const msaaTarget = new THREE.WebGLRenderTarget(
+    Math.round(width * pixelRatio),
+    Math.round(height * pixelRatio),
+    {
+      type: THREE.HalfFloatType,
+      samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+    }
+  );
+  const composer = new EffectComposer(renderer, msaaTarget);
+  composer.setPixelRatio(pixelRatio);
   composer.addPass(new RenderPass(scene, camera));
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(width, height),
-    0.38,
-    0.45,
-    1.25 // Strict photographic bloom: ONLY black hole photon rings, hot star cores & pulsar beams
+    0.34,
+    0.46,
+    1.12 // Strict HDR photographic bloom: ONLY black hole photon rings, hot star cores & pulsar beams
   );
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
 
-  // Soft ambient light so shadowed sides of exoplanets remain dramatic without disappearing completely
-  scene.add(new THREE.AmbientLight("#64748b", 0.16));
+  // Ultra-low ambient light (0.06) so exoplanets & star systems keep deep sculptural day/night contrast
+  scene.add(new THREE.AmbientLight("#64748b", 0.06));
 
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const texLoader = new THREE.TextureLoader();
