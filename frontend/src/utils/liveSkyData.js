@@ -5,14 +5,12 @@ import {
   eciToEcf,
   ecfToLookAngles,
 } from "satellite.js";
+import { API_BASE_URL } from "../services/apiClient";
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
-const API_BASE = (import.meta.env?.VITE_API_BASE_URL || "http://localhost:5000/api/v1").replace(
-  /\/$/,
-  ""
-);
+const API_BASE = API_BASE_URL;
 
 const TLE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const NOAA_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes

@@ -16,8 +16,9 @@ app.use(corsMiddleware);
 app.use(express.json({ limit: "1mb" }));
 app.use(apiRateLimiter);
 
-// API v1 routes
+// API v1 routes (mounted on both /api/v1 and /v1 for seamless Vercel Services & standalone Express routing)
 app.use("/api/v1", v1Routes);
+app.use("/v1", v1Routes);
 
 // Express 5 safe 404 handler (no "*" wildcard route)
 app.use((req, res) => {

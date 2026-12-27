@@ -1,5 +1,6 @@
 import * as Astronomy from "astronomy-engine";
 import { propagate, twoline2satrec } from "satellite.js";
+import { API_BASE_URL } from "../services/apiClient";
 
 export const AU_KM = 149597870.7;
 export const LD_KM = 384400;
@@ -8,9 +9,7 @@ export const EARTH_RADIUS_KM = 6371;
 export const MOON_RADIUS_KM = 1737.4;
 
 const DEG2RAD = Math.PI / 180;
-const API_BASE = (
-  import.meta.env?.VITE_API_BASE_URL || "http://localhost:5000/api/v1"
-).replace(/\/$/, "");
+const API_BASE = API_BASE_URL;
 
 const EARTH_CATALOG_STORAGE_KEY = "pm_celestrak_earth_gp_v1";
 const EARTH_CATALOG_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
