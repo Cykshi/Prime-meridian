@@ -1,25 +1,15 @@
 import * as THREE from "three";
 import { AU_KM, BODY_BY_ID, EARTH_RADIUS_KM, MISSION_BY_ID } from "./spaceCatalog.js";
+import {
+  MU_KM3_S2,
+  visVivaElliptical,
+  visVivaHyperbolic,
+  visVivaParabolic,
+} from "./physicsConstants.js";
 
 const EARTH_SCENE_R = 8.5;
 
-/**
- * Standard Gravitational Parameters mu = G * M (km^3 / s^2)
- */
-export const MU_KM3_S2 = {
-  sun: 1.3271244e11,
-  mercury: 2.2032e4,
-  venus: 3.2485859e5,
-  earth: 3.9860044e5,
-  moon: 4.9048695e3,
-  mars: 4.282837e4,
-  ceres: 6.26325e1,
-  jupiter: 1.26686534e8,
-  saturn: 3.7931187e7,
-  uranus: 5.793939e6,
-  neptune: 6.836529e6,
-  pluto: 8.71e2,
-};
+export { MU_KM3_S2, visVivaElliptical, visVivaHyperbolic, visVivaParabolic };
 
 /**
  * Physical mean radii (km) for computing surface clearance & periapsis
@@ -101,26 +91,6 @@ function sceneRadiusToAu(sceneR) {
     return 0.00465 + Math.pow(frac, 1.5) * 0.04;
   }
   return Math.pow((sceneR - 115) / 280, 1 / 0.56);
-}
-
-/**
- * Vis-Viva Equation:
- *  - Bound elliptical / circular (a > 0): v(r) = sqrt(mu * (2/r - 1/a))
- *  - Parabolic escape (mode === 'parabolic'): v_esc(r) = sqrt(2 * mu / r)
- *  - Hyperbolic escape / flyby (vInf >= 0): v(r) = sqrt(vInf^2 + 2 * mu / r)
- */
-export function visVivaElliptical(mu, rKm, aKm) {
-  const safeR = Math.max(100, rKm);
-  const term = 2 / safeR - 1 / Math.max(safeR * 0.505, aKm);
-  return Math.sqrt(Math.max(1e-6, mu * Math.max(1e-9, term)));
-}
-
-export function visVivaParabolic(mu, rKm) {
-  return Math.sqrt((2 * mu) / Math.max(100, rKm));
-}
-
-export function visVivaHyperbolic(mu, rKm, vInfKms) {
-  return Math.sqrt(vInfKms * vInfKms + (2 * mu) / Math.max(100, rKm));
 }
 
 /**

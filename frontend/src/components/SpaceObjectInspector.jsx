@@ -488,18 +488,18 @@ function SpaceObjectInspector({
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div>
                 <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
-                  Optimistic Belt
+                  Conservative Core
                 </p>
                 <p className="mt-0.5 font-mono font-semibold text-emerald-100">
-                  0.95 – 1.67 AU
+                  0.95 – 1.68 AU
                 </p>
               </div>
               <div>
                 <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
-                  Conservative Core
+                  Optimistic Belt
                 </p>
                 <p className="mt-0.5 font-mono font-semibold text-emerald-100">
-                  0.99 – 1.67 AU
+                  0.75 – 1.77 AU
                 </p>
               </div>
             </div>

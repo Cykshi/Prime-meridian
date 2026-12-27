@@ -18,6 +18,14 @@ import {
   formatEarthTimePerLocalHour,
   formatSchwarzschildRatio,
 } from "../utils/outerSpaceCatalog";
+import {
+  AU_KM,
+  C_KMH,
+  EARTH_RADIUS_KM,
+  JULIAN_YEAR_HOURS as HOURS_PER_YEAR,
+  JUPITER_TO_EARTH_RADIUS,
+  SUN_TO_EARTH_RADIUS,
+} from "../utils/physicsConstants";
 
 function getCategoryStyle(obj) {
   if (obj.kind === "pulsar") {
@@ -115,14 +123,8 @@ function SpecCardGrid({ items }) {
   );
 }
 
-const SUN_TO_EARTH_RADIUS = 109.17;
-const JUPITER_TO_EARTH_RADIUS = 11.209;
-const EARTH_RADIUS_KM = 6371;
-const AU_KM = 149597870.7;
-const C_KMH = 1079252848.8;
 const PARKER_KMH = 692000;
 const VOYAGER_KMH = 61500;
-const HOURS_PER_YEAR = 24 * 365.25;
 
 function parseRadiusEarth(obj) {
   if (!obj) return null;
@@ -597,6 +599,12 @@ function OuterSpaceInspector({
                     {formatEarthTimePerLocalHour(bhTelemetry.dilationFactor)}
                   </span>{" "}
                   on Earth
+                </p>
+                <p className="mt-1 font-mono text-[9px] text-amber-200/80">
+                  Stationary observer · Δt₀ = Δt√(1 − rₛ/r)
+                  {Number.isFinite(bhTelemetry.circularDilationFactor)
+                    ? ` · Circular orbit: ${formatEarthTimePerLocalHour(bhTelemetry.circularDilationFactor)}/hr`
+                    : " · Inside photon sphere (r ≤ 1.5 rₛ, no circular orbits)"}
                 </p>
 
                 <div className="mt-2.5 grid grid-cols-2 gap-2">

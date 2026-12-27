@@ -7,6 +7,7 @@ import {
   OUTER_SPACE_OBJECTS,
   OUTER_SPACE_TEXTURE_URLS,
 } from "./outerSpaceCatalog.js";
+import { computeSchwarzschildDilation } from "./physicsConstants.js";
 import {
   createBlackHoleObject,
   createCircularStarPointTexture,
@@ -1536,12 +1537,10 @@ export function createOuterSpaceEngine(container, callbacks) {
           0,
           (activeBh.camDist - minCamDist) / (bhObj.sceneRadius * 1.4)
         );
-        // Smoothly maps min zoom down near event horizon (r/r_s -> 1.00000000025 => ~7.2 yrs/hr)
+        // Smoothly maps min zoom safely above the event horizon (r/r_s >= 1.0001)
         // through photon sphere (1.5 r_s) and ISCO (3.0 r_s) out to far orbit (>15 r_s)
-        const rOverRs = 1.00000000025 + Math.pow(normZoom, 3.2) * 1.85;
-        const dilationFactor =
-          1.0 / Math.sqrt(Math.max(1e-10, 1.0 - 1.0 / rOverRs));
-        const escapeVelPctC = Math.min(99.99, Math.sqrt(1.0 / rOverRs) * 100);
+        const rawROverRs = 1.0001 + Math.pow(normZoom, 3.0) * 1.85;
+        const gr = computeSchwarzschildDilation(rawROverRs);
         const proximity = THREE.MathUtils.clamp(
           1 - (activeBh.camDist - minCamDist) / (bhObj.sceneRadius * 14),
           0,
@@ -1553,9 +1552,12 @@ export function createOuterSpaceEngine(container, callbacks) {
           active: true,
           id: bhObj.id,
           name: bhObj.name,
-          rOverRs,
-          dilationFactor,
-          escapeVelPctC,
+          rOverRs: gr.rOverRs,
+          dilationFactor: gr.stationaryFactor,
+          circularDilationFactor: gr.circularFactor,
+          insidePhotonSphere: gr.insidePhotonSphere,
+          insideIsco: gr.insideIsco,
+          escapeVelPctC: gr.escapeVelPctC,
           proximity,
         });
       } else if (wasNearBlackHole) {

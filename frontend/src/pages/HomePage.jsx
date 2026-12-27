@@ -23,17 +23,25 @@ import {
   fetchScienceDiscoveries,
   formatRelativePublished,
 } from "../utils/scienceDiscoveryFeed";
-
-const MU_SUN_KM3_S2 = 1.3271244e11;
-const AU_KM = 149597870.7;
+import {
+  AU_KM,
+  EARTH_SMA_AU,
+  MU_KM3_S2,
+  dateToJulianDate,
+  visVivaElliptical,
+} from "../utils/physicsConstants";
 
 function computeLiveObservatoryTelemetry(date) {
-  const jd = date.getTime() / 86400000 + 2440587.5;
+  const jd = dateToJulianDate(date);
   const vec = Astronomy.HelioVector(Astronomy.Body.Earth, Astronomy.MakeTime(date));
   const rAu = Math.hypot(vec.x, vec.y, vec.z) || 1.0;
   const rKm = rAu * AU_KM;
-  // Exact heliocentric Vis-Viva equation for Earth's instantaneous orbital velocity
-  const earthVelKms = Math.sqrt(MU_SUN_KM3_S2 * (2 / rKm - 1 / AU_KM));
+  // Exact heliocentric Vis-Viva equation using shared IAU constants
+  const earthVelKms = visVivaElliptical(
+    MU_KM3_S2.sun,
+    rKm,
+    EARTH_SMA_AU * AU_KM
+  );
   const utcStr = date.toISOString().replace("T", " · ").slice(0, 21) + " UTC";
 
   return {

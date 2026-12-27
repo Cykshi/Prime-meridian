@@ -201,11 +201,14 @@ async function main() {
       const tempK = estimateStarTempK(row);
       const lum = computeStarLuminosity(row, tempK);
 
-      // Kopparapu / Bolometric Habitable Zone ("Green Belt") in AU
-      const hzInOpt = roundNum(Math.sqrt(lum / 1.78), 4);
-      const hzOutOpt = roundNum(Math.sqrt(lum / 0.32), 4);
-      const hzInCons = roundNum(Math.sqrt(lum / 1.1), 4);
-      const hzOutCons = roundNum(Math.sqrt(lum / 0.53), 4);
+      // Kopparapu et al. (2014) Teff- and Luminosity-scaled Habitable Zone ("Green Belt") in AU
+      const tStar = Math.max(2600, Math.min(7200, tempK)) - 5780;
+      const evalSeff = (s0, a, b, c, d) =>
+        Math.max(0.05, s0 + a * tStar + b * tStar ** 2 + c * tStar ** 3 + d * tStar ** 4);
+      const hzInOpt = roundNum(Math.sqrt(lum / evalSeff(1.776, 2.136e-4, 2.533e-8, -1.332e-11, -3.097e-15)), 4);
+      const hzInCons = roundNum(Math.sqrt(lum / evalSeff(1.107, 1.332e-4, 1.58e-8, -8.308e-12, -1.931e-15)), 4);
+      const hzOutCons = roundNum(Math.sqrt(lum / evalSeff(0.356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16)), 4);
+      const hzOutOpt = roundNum(Math.sqrt(lum / evalSeff(0.32, 5.547e-5, 1.526e-9, -2.874e-12, -5.011e-16)), 4);
 
       const flagship = FLAGSHIP_HOST_MAP[hostname] || null;
       const id = flagship ? flagship.id : `nasa-star-${slugify(hostname)}`;

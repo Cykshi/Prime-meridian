@@ -1,12 +1,18 @@
 import * as Astronomy from "astronomy-engine";
 import { propagate, twoline2satrec } from "satellite.js";
-import { API_BASE_URL } from "../services/apiClient";
+import { API_BASE_URL } from "../services/apiClient.js";
+import {
+  AU_KM,
+  C_KMS as LIGHT_SPEED_KMS,
+  EARTH_RADIUS_KM,
+  LD_KM,
+  MOON_RADIUS_KM,
+  MU_KM3_S2,
+  solveKeplerEquation,
+  visVivaElliptical,
+} from "./physicsConstants.js";
 
-export const AU_KM = 149597870.7;
-export const LD_KM = 384400;
-export const LIGHT_SPEED_KMS = 299792.458;
-export const EARTH_RADIUS_KM = 6371;
-export const MOON_RADIUS_KM = 1737.4;
+export { AU_KM, LD_KM, LIGHT_SPEED_KMS, EARTH_RADIUS_KM, MOON_RADIUS_KM };
 
 const DEG2RAD = Math.PI / 180;
 const API_BASE = API_BASE_URL;
@@ -2122,6 +2128,8 @@ export const ACTIVE_COMETS = [
     agency: "Outer Solar System · Kuiper/Scattered",
     semiMajorAu: 2.35,
     eccentricity: 0.56,
+    realSemiMajorAu: 17.834,
+    realEccentricity: 0.96714,
     inclinationDeg: 18.0,
     raanDeg: 58.4,
     phase0: 0.65,
@@ -2145,6 +2153,8 @@ export const ACTIVE_COMETS = [
     agency: "ESA Rosetta / Philae Target",
     semiMajorAu: 1.85,
     eccentricity: 0.48,
+    realSemiMajorAu: 3.463,
+    realEccentricity: 0.641,
     inclinationDeg: 7.04,
     raanDeg: 50.1,
     phase0: 3.1,
@@ -2168,6 +2178,8 @@ export const ACTIVE_COMETS = [
     agency: "Oort Cloud Visitor",
     semiMajorAu: 1.55,
     eccentricity: 0.52,
+    realSemiMajorAu: 20.0,
+    realEccentricity: 0.9805,
     inclinationDeg: 24.5,
     raanDeg: 215.0,
     phase0: 4.9,
@@ -2184,26 +2196,51 @@ export const ACTIVE_COMETS = [
 export const COMET_BY_ID = new Map(ACTIVE_COMETS.map((c) => [c.id, c]));
 
 /**
- * Solve Kepler's equation (M = E - e*sin(E)) for a comet at a given ephemeris Date,
- * returning its true anomaly angle in radians (0 = perihelion closest to the Sun).
+ * Solve Kepler's equation (M = E - e*sin(E)) via 3rd-order Halley's method for a comet
+ * at a given ephemeris Date, returning its true anomaly angle in radians (0 = perihelion).
  */
 export function computeCometTrueAnomalyAtDate(cometCfg, date, driftRad = 0) {
   const periMs = Date.parse(cometCfg.perihelionDateIso || "2061-07-28T00:00:00Z");
   const periodMs = (cometCfg.orbitalPeriodYears || 75.32) * 365.25 * 86400000;
-  const e = Math.min(0.85, cometCfg.eccentricity || 0.5);
-  let M = (((date.getTime() - periMs) / periodMs) * Math.PI * 2 + driftRad) % (Math.PI * 2);
-  if (M < 0) M += Math.PI * 2;
-  let E = M;
-  for (let i = 0; i < 6; i += 1) {
-    E = E - (E - e * Math.sin(E) - M) / Math.max(0.05, 1 - e * Math.cos(E));
-  }
+  const e = Math.min(0.99, cometCfg.eccentricity || 0.5);
+  const M = ((date.getTime() - periMs) / periodMs) * Math.PI * 2 + driftRad;
+  const E = solveKeplerEquation(M, e);
   const cosE = Math.cos(E);
   const sinE = Math.sin(E);
-  const nu = Math.atan2(Math.sqrt(1 - e * e) * sinE, cosE - e);
-  // In evalCometPos: ox = cos(ang)*a - a*e*0.72 -> perihelion is at ang = 0 when focus is shifted +x;
-  // shifting by PI places perihelion (+x closest to origin when focus is at +a*e*0.72).
-  // Here ox = a*(cos(ang) - 0.72*e), so min |ox| (perihelion!) is at ang = 0!
-  return nu;
+  return Math.atan2(Math.sqrt(Math.max(0, 1 - e * e)) * sinE, cosE - e);
+}
+
+/**
+ * Compute TRUE physical heliocentric distance (AU), 3D AU vector, and exact Vis-Viva speed (km/s)
+ * for any comet at a given Date using its real orbital elements (zero scene-unit contamination!).
+ */
+export function computeCometPhysicalStateAtDate(cometCfg, date) {
+  const periMs = Date.parse(cometCfg.perihelionDateIso || "2061-07-28T00:00:00Z");
+  const periodMs = (cometCfg.orbitalPeriodYears || 75.32) * 365.25 * 86400000;
+  const aAu = cometCfg.realSemiMajorAu || cometCfg.semiMajorAu || 2.0;
+  const e = Math.min(0.99, cometCfg.realEccentricity || cometCfg.eccentricity || 0.5);
+  const M = ((date.getTime() - periMs) / periodMs) * Math.PI * 2;
+  const E = solveKeplerEquation(M, e);
+  const rAu = Math.max(0.05, aAu * (1 - e * Math.cos(E)));
+  const nu = Math.atan2(Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E), Math.cos(E) - e);
+
+  const incRad = (cometCfg.inclinationDeg || 0) * DEG2RAD;
+  const raanRad = (cometCfg.raanDeg || 0) * DEG2RAD;
+  const ox = rAu * Math.cos(nu);
+  const oz = -rAu * Math.sin(nu);
+  const y1 = -oz * Math.sin(incRad);
+  const z1 = oz * Math.cos(incRad);
+  const wx = ox * Math.cos(raanRad) + z1 * Math.sin(raanRad);
+  const wz = -ox * Math.sin(raanRad) + z1 * Math.cos(raanRad);
+
+  const velocityKms = Number(
+    visVivaElliptical(MU_KM3_S2.sun, rAu * AU_KM, aAu * AU_KM).toFixed(2)
+  );
+  return {
+    distSunAu: rAu,
+    au: [wx, y1, wz],
+    velocityKms,
+  };
 }
 
 // === 8 MAJOR ANNUAL METEOROID STREAMS (INTERSECTING EARTH'S 1 AU ORBIT) ===
@@ -2461,19 +2498,27 @@ export const METEOR_SHOWERS = [
 
 export const METEOR_SHOWER_BY_ID = new Map(METEOR_SHOWERS.map((s) => [s.id, s]));
 
-function dayOfYear(month, day) {
+function isLeapYear(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function dayOfYear(month, day, year = 2026) {
   const daysBefore = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-  return (daysBefore[month] || 0) + day;
+  const leapOffset = month > 2 && isLeapYear(year) ? 1 : 0;
+  return (daysBefore[month] || 0) + day + leapOffset;
 }
 
 /**
- * Determine whether an annual meteor shower is currently active, peaking, or upcoming.
+ * Determine whether an annual meteor shower is currently active, peaking, or upcoming
+ * (leap-year aware).
  */
 export function getMeteorShowerActivity(shower, date = new Date()) {
-  const doy = dayOfYear(date.getMonth() + 1, date.getDate());
-  const startDoy = dayOfYear(shower.startMonth, shower.startDay);
-  const endDoy = dayOfYear(shower.endMonth, shower.endDay);
-  const peakDoy = dayOfYear(shower.peakMonth, shower.peakDay);
+  const year = date.getUTCFullYear();
+  const yearDays = isLeapYear(year) ? 366 : 365;
+  const doy = dayOfYear(date.getUTCMonth() + 1, date.getUTCDate(), year);
+  const startDoy = dayOfYear(shower.startMonth, shower.startDay, year);
+  const endDoy = dayOfYear(shower.endMonth, shower.endDay, year);
+  const peakDoy = dayOfYear(shower.peakMonth, shower.peakDay, year);
 
   const isActive =
     startDoy <= endDoy
@@ -2481,8 +2526,8 @@ export function getMeteorShowerActivity(shower, date = new Date()) {
       : doy >= startDoy || doy <= endDoy;
 
   const rawDiff = peakDoy - doy;
-  const wrappedDaysToPeak = rawDiff >= 0 ? rawDiff : 365 + rawDiff;
-  const distToPeak = Math.min(Math.abs(rawDiff), 365 - Math.abs(rawDiff));
+  const wrappedDaysToPeak = rawDiff >= 0 ? rawDiff : yearDays + rawDiff;
+  const distToPeak = Math.min(Math.abs(rawDiff), yearDays - Math.abs(rawDiff));
   const isPeaking = distToPeak <= 1;
 
   if (isPeaking) {
