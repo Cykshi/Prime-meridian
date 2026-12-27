@@ -2,12 +2,13 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Rocket } from "lucide-react";
 import AppShell from "./layouts/AppShell";
 import HomePage from "./pages/HomePage";
-import ModernEarthPage from "./pages/ModernEarthPage";
-import AncientEarthPage from "./pages/AncientEarthPage";
+import ModernPage from "./pages/ModernPage";
+import AncientPage from "./pages/AncientPage";
 import PrehistoricPage from "./pages/PrehistoricPage";
 import HazardsPage from "./pages/HazardsPage";
 import AtmospherePage from "./pages/AtmospherePage";
 import SpacePage from "./pages/SpacePage";
+import LiveSkyPage from "./pages/LiveSkyPage";
 import ModulePlaceholderPage from "./pages/ModulePlaceholderPage";
 
 function App() {
@@ -18,8 +19,8 @@ function App() {
           <Route path="/" element={<HomePage />} />
 
           {/* Earth Explorer */}
-          <Route path="/explorer/modern" element={<ModernEarthPage />} />
-          <Route path="/explorer/ancient" element={<AncientEarthPage />} />
+          <Route path="/explorer/modern" element={<ModernPage />} />
+          <Route path="/explorer/ancient" element={<AncientPage />} />
           <Route path="/explorer/prehistoric" element={<PrehistoricPage />} />
 
           {/* Live Hazards */}
@@ -59,6 +60,7 @@ function App() {
           />
 
           {/* Space & Orbital */}
+          <Route path="/space/live-sky" element={<LiveSkyPage />} />
           <Route
             path="/space/tracks"
             element={<SpacePage key="tracks" mode="iss" />}
@@ -88,6 +90,7 @@ function App() {
           <Route path="/modern" element={<Navigate to="/explorer/modern" replace />} />
           <Route path="/ancient" element={<Navigate to="/explorer/ancient" replace />} />
           <Route path="/prehistoric" element={<Navigate to="/explorer/prehistoric" replace />} />
+          <Route path="/live-sky" element={<Navigate to="/space/live-sky" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

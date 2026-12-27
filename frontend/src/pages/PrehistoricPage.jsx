@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useOutletContext } from "react-router-dom";
 import {
   ArrowLeft,
   Bone,
@@ -242,7 +241,6 @@ function SpeciesImageFrame({ specimen, className = "", iconSize = 30 }) {
 }
 
 function PrehistoricPage() {
-  const { sidebarOpen = true } = useOutletContext() || {};
   // Continuous geological age in Ma (1000 -> 0), starting at Late Jurassic (150 Ma)
   const [selectedMya, setSelectedMya] = useState(150);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -321,14 +319,15 @@ function PrehistoricPage() {
     };
   }, [showCoastlines, gplatesTime, selectedMya]);
 
+  const eraMidMya = (activePeriod.startMya + activePeriod.endMya) / 2;
   const eraSpecimens = useMemo(
-    () => getSpecimensForMya(selectedMya),
-    [selectedMya]
+    () => getSpecimensForMya(eraMidMya),
+    [eraMidMya]
   );
 
   const eraFossilSites = useMemo(
-    () => getFossilSitesForMya(selectedMya),
-    [selectedMya]
+    () => getFossilSitesForMya(eraMidMya),
+    [eraMidMya]
   );
 
   // Only keep selectedSite if it belongs to the active period
@@ -718,7 +717,7 @@ function PrehistoricPage() {
         chicxulubImpactKey={chicxulubImpactKey}
         onChicxulubStageChange={handleChicxulubStageChange}
         onChicxulubComplete={handleChicxulubComplete}
-        isAutoRotating={isPlaying && !isImpactSlowMo}
+        isPlaying={isPlaying}
         markers={globeMarkers}
         selectedMarkerId={
           activeSite
@@ -882,9 +881,7 @@ function PrehistoricPage() {
       {/* SPLIT LIFE SHOWCASE — TOP-LEFT: Frameless Species Gallery in Open Dark Starfield */}
       <div
         aria-hidden={!lifePanelOpen || !activeLifeSpecies}
-        className={`pointer-events-none fixed top-16 z-20 w-[224px] max-w-[42vw] bg-transparent transition-all duration-300 ease-in-out ${
-          sidebarOpen ? "left-6 lg:left-[304px]" : "left-6"
-        } ${
+        className={`pointer-events-none fixed top-16 left-6 z-20 w-[224px] max-w-[42vw] bg-transparent transition-opacity duration-200 ease-out ${
           lifePanelOpen && activeLifeSpecies
             ? "opacity-100"
             : "opacity-0"
@@ -1442,11 +1439,7 @@ function PrehistoricPage() {
         {/* Unified Row Directly Above Timeline Track: Era Readout (left) + Play / Jump to... (right) */}
         <div className="mb-3 flex items-end justify-between gap-4">
           {/* Bottom-left borderless era readout locked cleanly above the timeline */}
-          <div
-            className={`pointer-events-none max-w-[420px] transition-all duration-300 ease-in-out ${
-              sidebarOpen ? "lg:pl-[284px]" : ""
-            }`}
-          >
+          <div className="pointer-events-none max-w-[420px]">
             <p className="mb-1.5 text-xs leading-relaxed text-slate-200/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
               {nearestStop.summary}
             </p>

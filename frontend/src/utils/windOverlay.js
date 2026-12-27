@@ -1,21 +1,29 @@
-import { Cartesian3, SceneTransforms } from "cesium";
+import { Cartesian2, Cartesian3, SceneTransforms } from "cesium";
 
-const PARTICLE_COUNT = 750;
+const PARTICLE_COUNT = 480;
 const WIND_ALTITUDE_M = 25000;
 
-function getSpeedColor(speedMs) {
-  if (speedMs >= 19) return "rgba(239, 68, 68, 0.9)";   // storm red
-  if (speedMs >= 13) return "rgba(249, 115, 22, 0.88)"; // vivid orange gale
-  if (speedMs >= 8) return "rgba(250, 204, 21, 0.85)";  // bright yellow
-  if (speedMs >= 4) return "rgba(45, 212, 191, 0.78)";  // emerald-cyan breeze
-  return "rgba(56, 189, 248, 0.65)";                    // deep sky blue calm
+const SPEED_BUCKET_STYLES = [
+  "rgba(56, 189, 248, 0.65)",  // 0: deep sky blue calm (<4 m/s)
+  "rgba(45, 212, 191, 0.78)",  // 1: emerald-cyan breeze (4-8 m/s)
+  "rgba(250, 204, 21, 0.85)",  // 2: bright yellow (8-13 m/s)
+  "rgba(249, 115, 22, 0.88)",  // 3: vivid orange gale (13-19 m/s)
+  "rgba(239, 68, 68, 0.9)",    // 4: storm red (19+ m/s)
+];
+
+function getSpeedBucket(speedMs) {
+  if (speedMs >= 19) return 4;
+  if (speedMs >= 13) return 3;
+  if (speedMs >= 8) return 2;
+  if (speedMs >= 4) return 1;
+  return 0;
 }
 
 /**
  * Bilinear interpolation on the regular global (u, v) wind grid (m/s).
- * Wraps longitude seamlessly around ±180° and clamps latitude to grid bounds.
+ * Writes directly into a reusable scratch object to avoid per-particle heap allocations.
  */
-function sampleGridWind(lat, lng, grid) {
+function sampleGridWindInto(lat, lng, grid, out) {
   const { nx, ny, lo1, la1, dx, dy, u, v } = grid;
 
   const normLng = (((lng - lo1) % 360) + 360) % 360;
@@ -51,20 +59,16 @@ function sampleGridWind(lat, lng, grid) {
     (v[idx01] || 0) * w01 +
     (v[idx11] || 0) * w11;
 
-  return { u: uVal, v: vVal, speed: Math.hypot(uVal, vVal) };
+  out.u = uVal;
+  out.v = vVal;
+  out.speed = Math.hypot(uVal, vVal);
 }
 
-function spawnParticle(grid) {
-  const minLat = grid.la1 - (grid.ny - 1) * grid.dy;
-  const maxLat = grid.la1;
-  const lat = minLat + Math.random() * (maxLat - minLat);
-  const lng = -180 + Math.random() * 360;
-  return {
-    lat,
-    lng,
-    age: Math.floor(Math.random() * 45),
-    maxAge: 55 + Math.floor(Math.random() * 55),
-  };
+function resetParticle(p, minLat, latSpan) {
+  p.lat = minLat + Math.random() * latSpan;
+  p.lng = -180 + Math.random() * 360;
+  p.age = Math.floor(Math.random() * 45);
+  p.maxAge = 55 + Math.floor(Math.random() * 55);
 }
 
 function isFrontHemisphere(worldPos, cameraPos) {
@@ -74,8 +78,9 @@ function isFrontHemisphere(worldPos, cameraPos) {
 }
 
 /**
- * Renders ~750 flowing, speed-colored wind streamlines projected onto the live Cesium globe
+ * Renders ~480 flowing, speed-colored wind streamlines projected onto the live Cesium globe
  * from a real Open-Meteo GFS/ECMWF (u, v) global vector grid.
+ * Optimized with zero per-frame DOM reflows, reusable scratch vectors, and 5 batched color strokes.
  */
 export function startWindParticlesOverlay(canvas, viewer, windGrid) {
   if (
@@ -94,15 +99,24 @@ export function startWindParticlesOverlay(canvas, viewer, windGrid) {
 
   const minLat = windGrid.la1 - (windGrid.ny - 1) * windGrid.dy;
   const maxLat = windGrid.la1;
-  const particles = Array.from({ length: PARTICLE_COUNT }, () =>
-    spawnParticle(windGrid)
-  );
+  const latSpan = maxLat - minLat;
+
+  const particles = Array.from({ length: PARTICLE_COUNT }, () => {
+    const p = { lat: 0, lng: 0, age: 0, maxAge: 80 };
+    resetParticle(p, minLat, latSpan);
+    return p;
+  });
+
+  let viewWidth = 1;
+  let viewHeight = 1;
 
   const syncSize = () => {
     const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const nextW = Math.max(1, Math.floor(rect.width * dpr));
-    const nextH = Math.max(1, Math.floor(rect.height * dpr));
+    viewWidth = Math.max(1, rect.width);
+    viewHeight = Math.max(1, rect.height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const nextW = Math.max(1, Math.floor(viewWidth * dpr));
+    const nextH = Math.max(1, Math.floor(viewHeight * dpr));
     if (canvas.width !== nextW || canvas.height !== nextH) {
       canvas.width = nextW;
       canvas.height = nextH;
@@ -117,6 +131,12 @@ export function startWindParticlesOverlay(canvas, viewer, windGrid) {
   const prevCameraDir = new Cartesian3();
   const scratchFrom = new Cartesian3();
   const scratchTo = new Cartesian3();
+  const scratchScreenFrom = new Cartesian2();
+  const scratchScreenTo = new Cartesian2();
+  const scratchWind = { u: 0, v: 0, speed: 0 };
+
+  // Pre-allocated flat coordinate buckets (5 buckets -> 5 ctx.stroke() calls/frame instead of 750!)
+  const buckets = Array.from({ length: SPEED_BUCKET_STYLES.length }, () => []);
 
   let rafId = null;
   let stopped = false;
@@ -124,7 +144,6 @@ export function startWindParticlesOverlay(canvas, viewer, windGrid) {
   const step = () => {
     if (stopped || viewer.isDestroyed()) return;
 
-    const rect = canvas.getBoundingClientRect();
     const cameraPos = viewer.camera.positionWC;
     const cameraDir = viewer.camera.directionWC;
 
@@ -134,44 +153,43 @@ export function startWindParticlesOverlay(canvas, viewer, windGrid) {
       !Cartesian3.equalsEpsilon(cameraDir, prevCameraDir, 1e-4, 1e-4);
 
     if (cameraMoved) {
-      ctx.clearRect(0, 0, rect.width, rect.height);
+      ctx.clearRect(0, 0, viewWidth, viewHeight);
       Cartesian3.clone(cameraPos, prevCameraPos);
       Cartesian3.clone(cameraDir, prevCameraDir);
     } else {
-      // Gentle ribbon fade each frame (earth.nullschool.net effect)
       ctx.save();
       ctx.globalCompositeOperation = "destination-in";
       ctx.fillStyle = "rgba(0, 0, 0, 0.89)";
-      ctx.fillRect(0, 0, rect.width, rect.height);
+      ctx.fillRect(0, 0, viewWidth, viewHeight);
       ctx.restore();
     }
 
-    ctx.lineCap = "round";
-    ctx.lineWidth = 1.25;
+    for (let b = 0; b < buckets.length; b += 1) {
+      buckets[b].length = 0;
+    }
 
     for (let i = 0; i < particles.length; i += 1) {
       const p = particles[i];
       p.age += 1;
 
       if (p.age > p.maxAge || p.lat < minLat || p.lat > maxLat) {
-        particles[i] = spawnParticle(windGrid);
+        resetParticle(p, minLat, latSpan);
         continue;
       }
 
-      const { u, v, speed } = sampleGridWind(p.lat, p.lng, windGrid);
-      if (speed < 0.25) {
-        particles[i] = spawnParticle(windGrid);
+      sampleGridWindInto(p.lat, p.lng, windGrid, scratchWind);
+      if (scratchWind.speed < 0.25) {
+        resetParticle(p, minLat, latSpan);
         continue;
       }
 
       const prevLat = p.lat;
       const prevLng = p.lng;
 
-      // Convert m/s into smooth angular step per frame
       const stepScale = 0.042;
       const cosLat = Math.max(Math.cos((p.lat * Math.PI) / 180), 0.28);
-      p.lng += (u * stepScale) / cosLat;
-      p.lat += v * stepScale;
+      p.lng += (scratchWind.u * stepScale) / cosLat;
+      p.lat += scratchWind.v * stepScale;
 
       if (p.lng > 180) p.lng -= 360;
       if (p.lng < -180) p.lng += 360;
@@ -200,11 +218,13 @@ export function startWindParticlesOverlay(canvas, viewer, windGrid) {
 
       const ptFrom = SceneTransforms.worldToWindowCoordinates(
         viewer.scene,
-        scratchFrom
+        scratchFrom,
+        scratchScreenFrom
       );
       const ptTo = SceneTransforms.worldToWindowCoordinates(
         viewer.scene,
-        scratchTo
+        scratchTo,
+        scratchScreenTo
       );
 
       if (!ptFrom || !ptTo) continue;
@@ -213,10 +233,22 @@ export function startWindParticlesOverlay(canvas, viewer, windGrid) {
       const dy = ptTo.y - ptFrom.y;
       if (dx * dx + dy * dy > 2500) continue;
 
-      ctx.strokeStyle = getSpeedColor(speed);
+      const bucket = buckets[getSpeedBucket(scratchWind.speed)];
+      bucket.push(ptFrom.x, ptFrom.y, ptTo.x, ptTo.y);
+    }
+
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1.25;
+
+    for (let b = 0; b < buckets.length; b += 1) {
+      const segs = buckets[b];
+      if (segs.length === 0) continue;
+      ctx.strokeStyle = SPEED_BUCKET_STYLES[b];
       ctx.beginPath();
-      ctx.moveTo(ptFrom.x, ptFrom.y);
-      ctx.lineTo(ptTo.x, ptTo.y);
+      for (let j = 0; j < segs.length; j += 4) {
+        ctx.moveTo(segs[j], segs[j + 1]);
+        ctx.lineTo(segs[j + 2], segs[j + 3]);
+      }
       ctx.stroke();
     }
 
@@ -231,7 +263,6 @@ export function startWindParticlesOverlay(canvas, viewer, windGrid) {
       window.cancelAnimationFrame(rafId);
     }
     window.removeEventListener("resize", syncSize);
-    const rect = canvas.getBoundingClientRect();
-    ctx.clearRect(0, 0, rect.width, rect.height);
+    ctx.clearRect(0, 0, viewWidth, viewHeight);
   };
 }

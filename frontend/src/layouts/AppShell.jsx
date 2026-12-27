@@ -39,19 +39,17 @@ function AppShell() {
 
   return (
     <div className="fixed inset-0 h-screen w-screen overflow-hidden bg-slate-950 text-slate-100">
-      {/* Full-bleed viewport layer */}
-      <main className="h-full w-full">
+      {/* Full-bleed viewport layer — locked permanently at 100vw x 100vh with zero layout shift */}
+      <main className="fixed inset-0 h-screen w-screen">
         <Outlet context={{ sidebarOpen }} />
       </main>
 
-      {/* Floating UI overlay layer — pointer-events-none so globe/map drags freely */}
-      <div className="pointer-events-none fixed inset-0 z-30">
-        <Sidebar
-          isOpen={sidebarOpen}
-          onToggle={handleToggleSidebar}
-          onClose={handleCloseSidebar}
-        />
-      </div>
+      {/* Pure fixed overlay drawer layer floating cleanly above the Cesium globe and all HUDs */}
+      <Sidebar
+        isOpen={sidebarOpen}
+        onToggle={handleToggleSidebar}
+        onClose={handleCloseSidebar}
+      />
     </div>
   );
 }

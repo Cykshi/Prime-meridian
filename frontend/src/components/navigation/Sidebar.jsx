@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Activity,
@@ -17,6 +17,7 @@ import {
   Rocket,
   ShieldAlert,
   Sun,
+  Sunrise,
   Thermometer,
   Trees,
   Wind,
@@ -70,7 +71,26 @@ const NAV_SECTIONS = [
   },
 ];
 
+const SIDEBAR_GLASS_STYLE = {
+  background: "rgba(8, 12, 22, 0.56)",
+  backdropFilter: "blur(22px) saturate(140%)",
+  WebkitBackdropFilter: "blur(22px) saturate(140%)",
+  border: "1px solid rgba(255, 255, 255, 0.09)",
+  boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
+};
+
+const ACTIVE_PILL_STYLE = {
+  background: "rgba(56, 189, 248, 0.12)",
+  borderColor: "rgba(56, 189, 248, 0.35)",
+  boxShadow: "inset 0 0 12px rgba(56, 189, 248, 0.08)",
+};
+
+function isLiveSkyPath(pathname) {
+  return pathname.startsWith("/space/live-sky") || pathname.startsWith("/live-sky");
+}
+
 function getSectionIdForPath(pathname) {
+  if (isLiveSkyPath(pathname)) return null;
   const match = NAV_SECTIONS.find((section) =>
     pathname.startsWith(section.basePath)
   );
@@ -84,20 +104,24 @@ function SidebarSubLink({ item, onNavigate }) {
     <NavLink
       to={item.to}
       onClick={onNavigate}
+      style={({ isActive }) => (isActive ? ACTIVE_PILL_STYLE : undefined)}
       className={({ isActive }) =>
-        `flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs transition-colors drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
+        `group flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs transition-colors ${
           isActive
-            ? "bg-emerald-500/20 font-semibold text-emerald-300"
-            : "font-medium text-slate-200/90 hover:bg-white/10 hover:text-white"
+            ? "font-semibold text-sky-100"
+            : "border-transparent font-medium text-slate-300 hover:bg-white/[0.05] hover:text-white"
         }`
       }
     >
       {({ isActive }) => (
         <>
           <Icon
-            size={15}
-            className={`shrink-0 ${
-              isActive ? "text-emerald-400" : "text-slate-300"
+            size={14}
+            strokeWidth={1.5}
+            className={`shrink-0 transition-colors ${
+              isActive
+                ? "text-sky-300"
+                : "text-slate-400 group-hover:text-slate-100"
             }`}
           />
           <span className="truncate">{item.label}</span>
@@ -115,6 +139,7 @@ function SidebarSection({
   onNavigate,
 }) {
   const Icon = section.icon;
+  const hasChildren = Array.isArray(section.items) && section.items.length > 0;
 
   return (
     <div className="flex flex-col">
@@ -122,32 +147,49 @@ function SidebarSection({
         type="button"
         onClick={onToggle}
         aria-expanded={isExpanded}
-        className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-white/10 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+        style={isSectionActive && !isExpanded ? ACTIVE_PILL_STYLE : undefined}
+        className={`group flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+          isSectionActive && !isExpanded
+            ? "font-semibold text-sky-100"
+            : "border-transparent font-medium text-slate-200 hover:bg-white/[0.05] hover:text-white"
+        }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <Icon
             size={16}
-            className={`shrink-0 ${
-              isSectionActive ? "text-emerald-400" : "text-slate-200"
+            strokeWidth={1.5}
+            className={`shrink-0 transition-colors ${
+              isSectionActive
+                ? "text-sky-300"
+                : "text-slate-300 group-hover:text-white"
             }`}
           />
           <span
-            className={`truncate text-xs font-semibold ${
-              isSectionActive ? "text-emerald-300" : "text-white"
+            className={`truncate text-xs ${
+              isSectionActive ? "font-semibold text-white" : ""
             }`}
           >
             {section.label}
           </span>
         </div>
-        {isExpanded ? (
-          <ChevronDown size={15} className="shrink-0 text-slate-300" />
-        ) : (
-          <ChevronRight size={15} className="shrink-0 text-slate-400" />
-        )}
+        {hasChildren &&
+          (isExpanded ? (
+            <ChevronDown
+              size={14}
+              strokeWidth={1.5}
+              className="shrink-0 text-slate-300"
+            />
+          ) : (
+            <ChevronRight
+              size={14}
+              strokeWidth={1.5}
+              className="shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-slate-200"
+            />
+          ))}
       </button>
 
-      {isExpanded && (
-        <div className="mt-0.5 flex flex-col gap-0.5 pl-4">
+      {hasChildren && isExpanded && (
+        <div className="mt-1 flex flex-col gap-0.5 pl-8">
           {section.items.map((item) => (
             <SidebarSubLink key={item.to} item={item} onNavigate={onNavigate} />
           ))}
@@ -159,29 +201,23 @@ function SidebarSection({
 
 function Sidebar({ isOpen, onToggle, onClose }) {
   const { pathname } = useLocation();
-  const sidebarRef = useRef(null);
-  const reopenBtnRef = useRef(null);
   const [openSectionId, setOpenSectionId] = useState(() =>
     getSectionIdForPath(pathname)
   );
 
+  // Close overlay drawer immediately on Escape
   useEffect(() => {
     if (!isOpen) return undefined;
 
-    const handleOutsidePointerDown = (event) => {
-      const target = event.target;
-      if (
-        sidebarRef.current?.contains(target) ||
-        reopenBtnRef.current?.contains(target)
-      ) {
-        return;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        onClose();
       }
-      onClose();
     };
 
-    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", handleOutsidePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen, onClose]);
 
@@ -189,104 +225,156 @@ function Sidebar({ isOpen, onToggle, onClose }) {
     setOpenSectionId((prev) => (prev === id ? null : id));
   };
 
-  const handleMobileNavigate = () => {
-    if (window.innerWidth < 1024) {
-      onClose();
-    }
+  // Auto-close overlay drawer whenever any navigation link/mode item is selected
+  const handleNavigate = () => {
+    onClose();
   };
+
+  const liveSkyActive = isLiveSkyPath(pathname);
 
   return (
     <>
       {!isOpen && (
         <button
-          ref={reopenBtnRef}
           type="button"
           onClick={onToggle}
           title="Open sidebar"
           aria-label="Open navigation sidebar"
-          className="pointer-events-auto fixed top-4 left-4 z-50 flex items-center justify-center rounded-lg border border-white/15 bg-black/40 p-2 text-white/80 shadow-xl backdrop-blur-md transition-colors hover:bg-black/60 hover:text-white"
+          style={SIDEBAR_GLASS_STYLE}
+          className="pointer-events-auto fixed top-4 left-4 z-50 flex items-center justify-center rounded-xl p-2 text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
         >
-          <PanelLeftOpen size={18} />
+          <PanelLeftOpen size={17} strokeWidth={1.5} />
         </button>
       )}
 
+      {/* Subtle backdrop — closes drawer on outside click; pointer-events-none when closed */}
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className={`fixed inset-0 z-40 bg-black/15 transition-opacity duration-200 ease-out ${
+          isOpen
+            ? "pointer-events-auto opacity-100"
+            : "pointer-events-none opacity-0"
+        }`}
+      />
+
+      {/* Pure fixed floating rounded dark-glass drawer — zero layout shift */}
       <aside
-        ref={sidebarRef}
         aria-label="Prime Meridian sidebar"
         aria-hidden={!isOpen}
-        className={`fixed top-4 bottom-4 left-4 flex w-68 max-w-[calc(100vw-2rem)] flex-col bg-transparent p-3 backdrop-blur-sm transition-all duration-300 ease-in-out ${
+        style={SIDEBAR_GLASS_STYLE}
+        className={`fixed top-3 bottom-3 left-3 z-50 flex w-72 max-w-[calc(100vw-1.5rem)] flex-col rounded-2xl p-4 transition-[transform,opacity] duration-200 ease-out ${
           isOpen
             ? "pointer-events-auto translate-x-0 opacity-100"
-            : "pointer-events-none -translate-x-[calc(100%+2rem)] opacity-0"
+            : "pointer-events-none -translate-x-[calc(100%+1.5rem)] opacity-0"
         }`}
       >
-      <div className="mb-4 flex items-center justify-between gap-2 px-2 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-        <div>
-          <h1 className="text-xl font-black tracking-tight text-white">
-            Prime Meridian
-          </h1>
-          <p className="mt-0.5 text-[11px] text-slate-300">
-            Earth Observation Platform
-          </p>
+        {/* Clean Minimal Brand Header */}
+        <div className="mb-3 flex items-center justify-between gap-2 border-b border-white/[0.07] px-2 pb-3.5">
+          <div>
+            <h1 className="text-lg font-bold tracking-tight text-white">
+              Prime Meridian
+            </h1>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              Earth Observation System
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-label="Collapse navigation sidebar"
+            className="rounded-xl p-1.5 text-slate-300 transition-colors hover:bg-white/[0.07] hover:text-white"
+          >
+            <PanelLeftClose size={16} strokeWidth={1.5} />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-label="Collapse navigation sidebar"
-          className="rounded-lg p-1.5 text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
-        >
-          <PanelLeftClose size={16} />
-        </button>
-      </div>
 
-      <nav
-        className="sidebar-scroll flex flex-1 flex-col gap-1 overflow-y-auto"
-        aria-label="Primary navigation"
-      >
-        <NavLink
-          to="/"
-          end
-          onClick={handleMobileNavigate}
-          className={({ isActive }) =>
-            `flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs transition-colors drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${
-              isActive
-                ? "bg-emerald-500/20 font-semibold text-emerald-300"
-                : "font-semibold text-white hover:bg-white/10"
-            }`
-          }
+        <nav
+          className="sidebar-scroll flex flex-1 flex-col gap-1 overflow-y-auto"
+          aria-label="Primary navigation"
         >
-          {({ isActive }) => (
-            <>
-              <Compass
-                size={16}
-                className={`shrink-0 ${
-                  isActive ? "text-emerald-400" : "text-slate-200"
-                }`}
+          {/* Overview (direct link — no chevron) */}
+          <NavLink
+            to="/"
+            end
+            onClick={handleNavigate}
+            style={({ isActive }) => (isActive ? ACTIVE_PILL_STYLE : undefined)}
+            className={({ isActive }) =>
+              `group flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-xs transition-colors ${
+                isActive
+                  ? "font-semibold text-sky-100"
+                  : "border-transparent font-medium text-slate-200 hover:bg-white/[0.05] hover:text-white"
+              }`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <Compass
+                  size={16}
+                  strokeWidth={1.5}
+                  className={`shrink-0 transition-colors ${
+                    isActive
+                      ? "text-sky-300"
+                      : "text-slate-300 group-hover:text-white"
+                  }`}
+                />
+                <span className="truncate">Overview</span>
+              </>
+            )}
+          </NavLink>
+
+          {/* Expandable Navigation Sections */}
+          {NAV_SECTIONS.map((section) => {
+            const isSectionActive =
+              pathname.startsWith(section.basePath) && !liveSkyActive;
+            const isExpanded = openSectionId === section.id;
+            return (
+              <SidebarSection
+                key={section.id}
+                section={section}
+                isExpanded={isExpanded}
+                isSectionActive={isSectionActive}
+                onToggle={() => handleToggleSection(section.id)}
+                onNavigate={handleNavigate}
               />
-              <span>Overview</span>
-            </>
-          )}
-        </NavLink>
+            );
+          })}
 
-        {NAV_SECTIONS.map((section) => {
-          const isSectionActive = pathname.startsWith(section.basePath);
-          const isExpanded = openSectionId === section.id;
-          return (
-            <SidebarSection
-              key={section.id}
-              section={section}
-              isExpanded={isExpanded}
-              isSectionActive={isSectionActive}
-              onToggle={() => handleToggleSection(section.id)}
-              onNavigate={handleMobileNavigate}
-            />
-          );
-        })}
-      </nav>
-
-      <div className="mt-3 px-2 pt-2 text-[11px] text-slate-300/80 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-        Student Geospatial Foundation
-      </div>
+          {/* Live Sky (direct link — no chevron, clean rounded LIVE pill matching Live Sky bar) */}
+          <NavLink
+            to="/space/live-sky"
+            onClick={handleNavigate}
+            style={liveSkyActive ? ACTIVE_PILL_STYLE : undefined}
+            className={() =>
+              `group flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs transition-colors ${
+                liveSkyActive
+                  ? "font-semibold text-sky-100"
+                  : "border-transparent font-medium text-slate-200 hover:bg-white/[0.05] hover:text-white"
+              }`
+            }
+          >
+            {() => (
+              <>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Sunrise
+                    size={16}
+                    strokeWidth={1.5}
+                    className={`shrink-0 transition-colors ${
+                      liveSkyActive
+                        ? "text-sky-300"
+                        : "text-slate-300 group-hover:text-white"
+                    }`}
+                  />
+                  <span className="truncate">Live Sky</span>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] font-semibold tracking-[0.14em] text-emerald-200 uppercase">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+                  <span>LIVE</span>
+                </span>
+              </>
+            )}
+          </NavLink>
+        </nav>
       </aside>
     </>
   );

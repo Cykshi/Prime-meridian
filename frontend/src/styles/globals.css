@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+:root,
+html {
+  color-scheme: dark;
+}
+
 html,
 body,
 #root {
@@ -14,6 +19,45 @@ body {
     Roboto, sans-serif;
   background-color: #020617;
   color: #f1f5f9;
+}
+
+/* Global dark space-documentary scrollbars (WebKit / Chromium / Edge / Safari) */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: rgba(6, 10, 18, 0.45);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(226, 232, 240, 0.22);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(226, 232, 240, 0.45);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Firefox standard thin dark scrollbar (scoped so Chromium preserves custom ::-webkit-scrollbar) */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(226, 232, 240, 0.25) rgba(6, 10, 18, 0.45);
+  }
 }
 
 /* Minimal hidden scrollbar for floating translucent sidebars */

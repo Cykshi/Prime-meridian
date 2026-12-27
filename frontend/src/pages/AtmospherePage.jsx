@@ -1,21 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ChevronUp,
   Clock,
+  Cloud,
   CloudRain,
   Droplets,
+  Globe2,
+  Loader2,
   MapPin,
-  RefreshCw,
+  Pin,
   Thermometer,
   Wind,
 } from "lucide-react";
+import LiveHudPanel, { HudPanelShell } from "../components/ui/LiveHudPanel";
 import GlobeCanvas from "../features/globe/GlobeCanvas";
 import {
+  fetchCityAtmosphereData,
   fetchGlobalAirQuality,
   fetchGlobalPrecipitation,
   fetchGlobalWeather,
   fetchRainViewerRadarUrl,
   getWindGrid,
+  searchGlobalCities,
 } from "../services/atmosphereService";
 import { formatCoordinates } from "../utils/coordinates";
 import { generateHeatmapDataUrl } from "../utils/globeHeatmap";
@@ -117,26 +124,37 @@ function getStationDot(station, type) {
   return getTempDot(station.tempC);
 }
 
-function StationDetailCard({ station, type, config, onBack }) {
+function StationDetailCard({ station, type, config, onBack, onCollapse }) {
   const aqiMeta = getAqiMeta(station.aqi);
 
   return (
-    <aside className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl border border-white/10 bg-slate-950/70 p-4 shadow-2xl backdrop-blur-md">
+    <HudPanelShell onClickOutside={onCollapse}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:border-emerald-500/40 hover:bg-white/10 hover:text-emerald-300"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:border-sky-300/40 hover:bg-sky-400/12 hover:text-sky-200"
         >
           <ArrowLeft size={14} />
           <span>Back to list</span>
         </button>
 
-        <span
-          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${config.badgeClass}`}
-        >
-          {config.categoryLabel}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${config.badgeClass}`}
+          >
+            {config.categoryLabel}
+          </span>
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label="Minimize panel"
+            title="Minimize panel"
+            className="rounded-lg border border-white/10 bg-white/[0.06] p-1.5 text-slate-300 transition-colors hover:border-sky-300/35 hover:bg-sky-400/12 hover:text-white"
+          >
+            <ChevronUp size={13} />
+          </button>
+        </div>
       </div>
 
       <div className="sidebar-scroll flex-1 space-y-3.5 overflow-y-auto pr-0.5">
@@ -144,13 +162,13 @@ function StationDetailCard({ station, type, config, onBack }) {
           <h2 className="text-base font-bold text-white">{station.title}</h2>
           <div className="mt-2 flex flex-col gap-1.5 text-[11px] text-slate-300">
             <span className="inline-flex items-center gap-1.5">
-              <MapPin size={12} className="shrink-0 text-emerald-400" />
+              <MapPin size={12} className="shrink-0 text-sky-300" />
               {formatCoordinates(station.lat, station.lng, 3)}
             </span>
             {station.observedAt && (
               <span className="inline-flex items-center gap-1.5">
                 <Clock size={12} className="shrink-0 text-slate-400" />
-                {station.observedAt} UTC
+                {station.observedAt}
               </span>
             )}
           </div>
@@ -199,6 +217,11 @@ function StationDetailCard({ station, type, config, onBack }) {
                   ? `${station.tempC.toFixed(1)}°C`
                   : "--"}
               </p>
+              {typeof station.apparentTempC === "number" && (
+                <p className="mt-0.5 text-[10px] text-slate-400">
+                  Feels {station.apparentTempC.toFixed(1)}°C
+                </p>
+              )}
             </div>
             <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
               <p className="text-[10px] uppercase tracking-wider text-slate-400">
@@ -220,6 +243,11 @@ function StationDetailCard({ station, type, config, onBack }) {
                   ? `${station.precipitationMm} mm`
                   : "--"}
               </p>
+              {typeof station.snowfallCm === "number" && station.snowfallCm > 0 && (
+                <p className="mt-0.5 text-[10px] text-sky-200">
+                  Snow {station.snowfallCm} cm
+                </p>
+              )}
             </div>
             <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
               <p className="text-[10px] uppercase tracking-wider text-slate-400">
@@ -231,7 +259,22 @@ function StationDetailCard({ station, type, config, onBack }) {
                   : "--"}
               </p>
             </div>
-            <div className="col-span-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+            {typeof station.cloudCoverPct === "number" && (
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Cloud Cover
+                </p>
+                <p className="mt-0.5 flex items-center gap-1 text-base font-black text-slate-100">
+                  <Cloud size={13} className="text-sky-300" />
+                  {station.cloudCoverPct}%
+                </p>
+              </div>
+            )}
+            <div
+              className={`${
+                typeof station.cloudCoverPct === "number" ? "" : "col-span-2"
+              } rounded-xl border border-white/10 bg-white/[0.04] p-2.5`}
+            >
               <p className="text-[10px] uppercase tracking-wider text-slate-400">
                 Condition
               </p>
@@ -249,12 +292,12 @@ function StationDetailCard({ station, type, config, onBack }) {
               {station.source}
             </strong>
           </span>
-          <span className="text-[11px] capitalize text-emerald-400">
+          <span className="text-[11px] capitalize text-sky-300">
             {station.dataType}
           </span>
         </div>
       </div>
-    </aside>
+    </HudPanelShell>
   );
 }
 
@@ -285,7 +328,7 @@ function ColourGradientLegend({ type }) {
   return (
     <div
       aria-label="Colour gradient legend"
-      className="pointer-events-none fixed bottom-5 left-5 z-20 w-44 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1.5 backdrop-blur-sm lg:left-[304px]"
+      className="pointer-events-none fixed bottom-5 left-5 z-20 w-44 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1.5 backdrop-blur-sm"
     >
       <div
         className="h-1.5 w-full rounded-full"
@@ -314,11 +357,55 @@ function AtmospherePage({ type = "weather" }) {
   const [windGrid, setWindGrid] = useState(null);
   const [globeViewer, setGlobeViewer] = useState(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [panelCollapsed, setPanelCollapsed] = useState(false);
+
+  // Dual-mode global city search state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [geoResults, setGeoResults] = useState([]);
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [fetchingCityId, setFetchingCityId] = useState(null);
+  const [cityFetchError, setCityFetchError] = useState(null);
+
   const windCanvasRef = useRef(null);
 
   const handleGlobeReady = useCallback((viewer) => {
     setGlobeViewer(viewer);
   }, []);
+
+  const handleSearchChange = useCallback((val) => {
+    setSearchQuery(val);
+    setCityFetchError(null);
+    if (val.trim().length < 2) {
+      setGeoResults([]);
+      setGeoLoading(false);
+    }
+  }, []);
+
+  // Debounced 300ms worldwide city geocoding lookup
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) return undefined;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setGeoLoading(true);
+      try {
+        const matches = await searchGlobalCities(trimmed, controller.signal);
+        setGeoResults(matches);
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setGeoResults([]);
+        }
+      } finally {
+        setGeoLoading(false);
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -409,6 +496,7 @@ function AtmospherePage({ type = "weather" }) {
 
   const handleSelectStation = useCallback((station) => {
     setSelectedStation(station);
+    setPanelCollapsed(false);
     setFlyToTarget({
       lat: station.lat,
       lng: station.lng,
@@ -417,6 +505,49 @@ function AtmospherePage({ type = "weather" }) {
     });
   }, []);
 
+  // Click any worldwide searched city -> live on-demand fetch -> pin/deduplicate -> plot & fly globe!
+  const handleSelectGeoCity = useCallback(
+    async (geoCity) => {
+      setFetchingCityId(geoCity.geoId);
+      setCityFetchError(null);
+      try {
+        const liveStation = await fetchCityAtmosphereData(geoCity, type);
+        setState((prev) => {
+          const existing = Array.isArray(prev.stations) ? prev.stations : [];
+          const deduped = existing.filter((s) => {
+            if (s.id === liveStation.id) return false;
+            if (s.title.toLowerCase() === liveStation.title.toLowerCase()) {
+              return false;
+            }
+            const nearLat = Math.abs(s.lat - liveStation.lat) < 0.08;
+            const nearLng = Math.abs(s.lng - liveStation.lng) < 0.08;
+            return !(nearLat && nearLng);
+          });
+          return {
+            ...prev,
+            stations: [liveStation, ...deduped],
+          };
+        });
+        setSelectedStation(liveStation);
+        setSearchQuery("");
+        setGeoResults([]);
+        setFlyToTarget({
+          lat: liveStation.lat,
+          lng: liveStation.lng,
+          altitude: 1200000,
+          key: `${liveStation.id}-${Date.now()}`,
+        });
+      } catch (err) {
+        setCityFetchError(
+          err.message || `Could not fetch live data for ${geoCity.name}.`
+        );
+      } finally {
+        setFetchingCityId(null);
+      }
+    },
+    [type]
+  );
+
   const handleBackToList = useCallback(() => {
     setSelectedStation(null);
     setFlyToTarget({
@@ -424,6 +555,23 @@ function AtmospherePage({ type = "weather" }) {
       key: `reset-${Date.now()}`,
     });
   }, []);
+
+  const filteredStations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return state.stations;
+    return state.stations.filter((s) => s.title.toLowerCase().includes(q));
+  }, [state.stations, searchQuery]);
+
+  // Hide geocoding suggestions that already match a local station by close coordinates
+  const visibleGeoResults = useMemo(() => {
+    if (searchQuery.trim().length < 2) return [];
+    return geoResults.filter((geo) => {
+      return !filteredStations.some(
+        (st) =>
+          Math.abs(st.lat - geo.lat) < 0.08 && Math.abs(st.lng - geo.lng) < 0.08
+      );
+    });
+  }, [geoResults, filteredStations, searchQuery]);
 
   return (
     <div className="relative h-full w-full overflow-hidden">
@@ -447,100 +595,147 @@ function AtmospherePage({ type = "weather" }) {
 
       <ColourGradientLegend type={type} />
 
-      <div className="pointer-events-none fixed top-4 right-4 bottom-8 z-20 flex w-84 max-w-[calc(100vw-2rem)] flex-col gap-3">
-        {selectedStation ? (
+      {selectedStation && !panelCollapsed ? (
+        <div className="pointer-events-none fixed top-4 right-4 bottom-8 z-20 flex w-84 max-w-[calc(100vw-2rem)] flex-col gap-3">
           <StationDetailCard
             station={selectedStation}
             type={type}
             config={config}
             onBack={handleBackToList}
+            onCollapse={() => setPanelCollapsed(true)}
           />
-        ) : (
-          <aside className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl border border-white/10 bg-slate-950/65 p-4 shadow-2xl backdrop-blur-md">
-            <div className="mb-3 flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-emerald-400">
-                  <Icon size={16} />
-                </div>
-                <div>
-                  <h1 className="text-sm font-bold text-white">
-                    {config.title}
-                  </h1>
-                  <p className="text-[11px] text-slate-400">
-                    {config.subtitle}
-                  </p>
-                </div>
+        </div>
+      ) : (
+        <LiveHudPanel
+          icon={Icon}
+          title={selectedStation ? selectedStation.title : config.title}
+          subtitle={config.subtitle}
+          count={
+            !state.loading && !state.error ? state.stations.length : null
+          }
+          badgeClass={config.badgeClass}
+          isCollapsed={panelCollapsed}
+          onToggleCollapse={() => setPanelCollapsed((v) => !v)}
+          onRefresh={() => setReloadNonce((n) => n + 1)}
+          refreshing={state.loading}
+          refreshLabel="Refresh atmospheric data"
+          searchValue={searchQuery}
+          onSearchChange={handleSearchChange}
+          searchPlaceholder="Search any city worldwide..."
+          searchLoading={geoLoading || fetchingCityId !== null}
+        >
+          <div className="sidebar-scroll flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+            {cityFetchError && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-950/40 px-3 py-2 text-[11px] text-rose-200">
+                {cityFetchError}
               </div>
+            )}
 
-              <div className="flex items-center gap-1.5">
-                {!state.loading && !state.error && (
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${config.badgeClass}`}
-                  >
-                    {state.stations.length}
-                  </span>
-                )}
+            {/* Worldwide Geocoding Results (live on-demand fetch on click) */}
+            {visibleGeoResults.length > 0 && (
+              <div className="mb-2 space-y-1">
+                <p className="flex items-center gap-1.5 px-1 font-mono text-[10px] font-semibold tracking-[0.16em] text-sky-300/85 uppercase">
+                  <Globe2 size={11} />
+                  <span>Worldwide Cities · Live Fetch</span>
+                </p>
+                {visibleGeoResults.map((geo) => {
+                  const isFetching = fetchingCityId === geo.geoId;
+                  return (
+                    <button
+                      key={geo.geoId}
+                      type="button"
+                      disabled={fetchingCityId !== null}
+                      onClick={() => handleSelectGeoCity(geo)}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-left text-slate-100 transition-colors hover:border-sky-300/50 hover:bg-sky-400/20 disabled:opacity-60"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-white">
+                          {geo.name}
+                        </p>
+                        <p className="truncate text-[10px] text-sky-200/80">
+                          {geo.subtitle || formatCoordinates(geo.lat, geo.lng, 2)}
+                        </p>
+                      </div>
+                      {isFetching ? (
+                        <Loader2
+                          size={13}
+                          className="shrink-0 animate-spin text-sky-300"
+                        />
+                      ) : (
+                        <span className="shrink-0 rounded-md border border-sky-300/30 bg-sky-400/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider text-sky-200 uppercase">
+                          LOAD
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {state.loading && (
+              <div className="py-10 text-center text-xs text-slate-400">
+                Loading global {config.title.toLowerCase()}...
+              </div>
+            )}
+
+            {!state.loading && state.error && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-200">
+                <p className="font-semibold">Unable to load observations</p>
+                <p className="mt-1 opacity-85">{state.error}</p>
                 <button
                   type="button"
                   onClick={() => setReloadNonce((n) => n + 1)}
-                  aria-label="Refresh atmospheric data"
-                  className="rounded-lg border border-white/10 bg-white/5 p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                  className="mt-2 rounded-lg bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30"
                 >
-                  <RefreshCw
-                    size={13}
-                    className={state.loading ? "animate-spin" : ""}
-                  />
+                  Retry
                 </button>
               </div>
-            </div>
+            )}
 
-            <div className="sidebar-scroll flex-1 space-y-1.5 overflow-y-auto pr-0.5">
-              {state.loading && (
-                <div className="py-10 text-center text-xs text-slate-400">
-                  Loading global {config.title.toLowerCase()}...
+            {!state.loading &&
+              !state.error &&
+              filteredStations.length === 0 &&
+              visibleGeoResults.length === 0 &&
+              !geoLoading && (
+                <div className="py-8 text-center text-xs text-slate-400">
+                  No matching cities found for &ldquo;{searchQuery}&rdquo;.
                 </div>
               )}
 
-              {!state.loading && state.error && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-200">
-                  <p className="font-semibold">Unable to load observations</p>
-                  <p className="mt-1 opacity-85">{state.error}</p>
-                  <button
-                    type="button"
-                    onClick={() => setReloadNonce((n) => n + 1)}
-                    className="mt-2 rounded-lg bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30"
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-
-              {!state.loading &&
-                !state.error &&
-                state.stations.map((station) => (
-                  <button
-                    key={station.id}
-                    type="button"
-                    onClick={() => handleSelectStation(station)}
-                    className="flex w-full items-start gap-2.5 rounded-xl border border-white/5 bg-white/[0.04] px-3 py-2.5 text-left text-slate-200 transition-colors hover:border-white/15 hover:bg-white/10"
-                  >
-                    <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${getStationDot(station, type)}`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold">
+            {!state.loading &&
+              !state.error &&
+              filteredStations.map((station) => (
+                <button
+                  key={station.id}
+                  type="button"
+                  onClick={() => handleSelectStation(station)}
+                  className={`flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left text-slate-200 transition-colors ${
+                    station.pinned
+                      ? "border-sky-400/30 bg-sky-500/10 hover:border-sky-300/50 hover:bg-sky-400/15"
+                      : "border-white/5 bg-white/[0.04] hover:border-sky-300/25 hover:bg-sky-400/10"
+                  }`}
+                >
+                  <span
+                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${getStationDot(station, type)}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-xs font-semibold text-white">
                         {station.title}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-slate-400">
-                        {formatPrimaryMetric(station, type)}
-                      </p>
+                      {station.pinned && (
+                        <Pin size={10} className="shrink-0 text-sky-300" />
+                      )}
                     </div>
-                  </button>
-                ))}
-            </div>
-          </aside>
-        )}
-      </div>
+                    <p className="mt-0.5 text-[11px] text-slate-300/80">
+                      {formatPrimaryMetric(station, type)}
+                    </p>
+                  </div>
+                </button>
+              ))}
+          </div>
+        </LiveHudPanel>
+      )}
     </div>
   );
 }
