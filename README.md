@@ -17,13 +17,13 @@ An interactive 3D Earth and space exploration web app built with Three.js, Cesiu
 
 ## Screenshots
 
-| Solar System & Mission Replays | Outer Space & Sagittarius A* |
+| Outer Space & Sagittarius A* | Prehistoric Earth (150 Ma · Late Jurassic) |
 | :---: | :---: |
-| ![Solar System](docs/screenshots/solar-system.png) | ![Outer Space](docs/screenshots/outer-space.png) |
+| ![Outer Space & Sagittarius A*](docs/screenshots/outer-space.jpg) | ![Prehistoric Earth](docs/screenshots/earth-globes.jpg) |
 
-| Interactive Earth Globes |
+| Live Sky Observatory |
 | :---: |
-| ![Earth Globes](docs/screenshots/earth-globes.png) |
+| ![Live Sky Observatory](docs/screenshots/live-sky.jpg) |
 
 ## Physics & Data
 
