@@ -3,6 +3,7 @@ import {
   OUTER_SPACE_OBJECTS,
   formatLightYears,
 } from "./outerSpaceCatalog";
+import { computeKopparapuHabitableZone } from "./physicsConstants";
 
 let cachedCatalogPromise = null;
 
@@ -132,11 +133,28 @@ export function computeHostStarSceneRadius(sys) {
   return Math.max(2.6, Math.min(7.5, 2.5 + Math.pow(sr, 0.34) * 1.7));
 }
 
+function resolveKopparapuHzArray(sys) {
+  const hz = computeKopparapuHabitableZone(sys.sl, sys.tk);
+  return [
+    Math.round(hz.optInnerAu * 10000) / 10000,
+    Math.round(hz.consInnerAu * 10000) / 10000,
+    Math.round(hz.consOuterAu * 10000) / 10000,
+    Math.round(hz.optOuterAu * 10000) / 10000,
+  ];
+}
+
 function buildStarObjectFromSystem(sys, existingFlagship = null) {
   const starSceneRadius = existingFlagship?.sceneRadius || computeHostStarSceneRadius(sys);
-  const hzOptLabel = formatAuRange(sys.hz[0], sys.hz[3]);
-  const hzConsLabel = formatAuRange(sys.hz[1], sys.hz[2]);
-  const hzPlanetCount = sys.pl.filter((p) => p.hz === 1).length;
+  const hzBounds = resolveKopparapuHzArray(sys);
+  const hzOptLabel = formatAuRange(hzBounds[0], hzBounds[3]);
+  const hzConsLabel = formatAuRange(hzBounds[1], hzBounds[2]);
+  const hzPlanetCount = sys.pl.filter(
+    (p) =>
+      p.a !== null &&
+      p.a !== undefined &&
+      p.a >= hzBounds[0] &&
+      p.a <= hzBounds[3]
+  ).length;
   const distLy = sys.ly ?? existingFlagship?.distanceLy ?? 0;
 
   if (existingFlagship) {
@@ -148,8 +166,8 @@ function buildStarObjectFromSystem(sys, existingFlagship = null) {
       hasHabitableZonePlanet: hzPlanetCount > 0,
       habitableZoneOptAu: hzOptLabel,
       habitableZoneConsAu: hzConsLabel,
-      hzBoundsAu: sys.hz,
-      nasaSystem: sys,
+      hzBoundsAu: hzBounds,
+      nasaSystem: { ...sys, hz: hzBounds },
     };
   }
 
@@ -189,8 +207,8 @@ function buildStarObjectFromSystem(sys, existingFlagship = null) {
     hasHabitableZonePlanet: hzPlanetCount > 0,
     habitableZoneOptAu: hzOptLabel,
     habitableZoneConsAu: hzConsLabel,
-    hzBoundsAu: sys.hz,
-    nasaSystem: sys,
+    hzBoundsAu: hzBounds,
+    nasaSystem: { ...sys, hz: hzBounds },
     summary: `Confirmed exoplanet host star ${sys.h}${distLy > 0 ? ` located ${formatLightYears(distLy)} from Earth` : ""}, hosting ${sys.pl.length} confirmed ${sys.pl.length === 1 ? "exoplanet" : "exoplanets"}. Its physics-calculated Habitable Zone ("Green Belt") spans ${hzOptLabel} (conservative core ${hzConsLabel}).`,
   };
 }
@@ -204,9 +222,16 @@ function buildPlanetObjectFromSystem(sys, pl, idx, orbitMapper, existingFlagship
   const periodDays = Number.isFinite(pl.op) && pl.op > 0 ? pl.op : 30 * (idx + 1);
   const orbitPeriodSec = Math.max(16, Math.min(180, 14 + Math.log10(1 + periodDays) * 34));
 
+  const hzBounds = resolveKopparapuHzArray(sys);
+  const inHz =
+    pl.a !== null &&
+    pl.a !== undefined &&
+    pl.a >= hzBounds[0] &&
+    pl.a <= hzBounds[3];
+
   const nasaFields = {
     isNasaPlanet: true,
-    inHabitableZone: pl.hz === 1,
+    inHabitableZone: inHz,
     archetype: pl.at,
     discoveryMethod: pl.m || "Transit / RV",
     discoveryYear: pl.y || null,
@@ -218,7 +243,7 @@ function buildPlanetObjectFromSystem(sys, pl, idx, orbitMapper, existingFlagship
     radiusEarth: pl.r,
     massEarth: pl.ms,
     eqTempK: pl.t,
-    habitableZoneOptAu: formatAuRange(sys.hz[0], sys.hz[3]),
+    habitableZoneOptAu: formatAuRange(hzBounds[0], hzBounds[3]),
     nasaHostId: sys.id,
   };
 
@@ -316,7 +341,8 @@ export function loadNasaExoplanetCatalog() {
       for (const sys of data.systems) {
         const existingHost = OUTER_OBJECT_BY_ID.get(sys.id) || null;
         const starObj = buildStarObjectFromSystem(sys, existingHost);
-        const orbitMapper = createSystemOrbitMapper(sys, starObj.sceneRadius);
+        const enrichedSys = starObj.nasaSystem || sys;
+        const orbitMapper = createSystemOrbitMapper(enrichedSys, starObj.sceneRadius);
 
         itemById.set(starObj.id, starObj);
         nasaStars.push(starObj);

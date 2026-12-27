@@ -319,7 +319,7 @@ export const OUTER_SPACE_OBJECTS = [
     radialVelocityKms: "−7.0 km/s",
     spectralClass: "Stellar BH + Blue Supergiant",
     mass: "21.2 M☉ (BH) + 40.6 M☉ (Star)",
-    radius: "62 km event horizon",
+    radius: "62.6 km Schwarzschild radius",
     surfaceTempK: "~10⁷ K (X-ray inner corona)",
     luminosity: "~3 × 10⁴ L☉ (X-ray peak)",
     age: "~5 million years",

@@ -17,6 +17,7 @@ import {
   METEOR_SHOWER_BY_ID,
   MISSION_BY_ID,
   auToSceneRadius,
+  computeCometPhysicalStateAtDate,
   computeCometTrueAnomalyAtDate,
   computeMissionPosition,
   computeSolarSystemPositions,
@@ -297,13 +298,13 @@ export function createSpaceSceneEngine(container, callbacks) {
   const heliosphereEnvelope = createHeliosphereEnvelope();
   asteroidBeltsGroup.add(heliosphereEnvelope.mesh);
 
-  // Solar System Kopparapu Habitable Zone ("Green Belt"): 0.95 - 1.67 AU (conservative core 0.99 - 1.67 AU)
-  // Reuses the exact Outer Space translucent emerald GLSL shader mapped via auToSceneRadius
+  // Solar System Kopparapu (2014) Habitable Zone ("Green Belt") for Sol (1.0 L_sun, 5778 K):
+  // Optimistic: 0.75 – 1.77 AU (Recent Venus -> Early Mars) | Conservative Core: 0.95 – 1.68 AU (Runaway -> Max Greenhouse)
   const solarHabitableZoneRing = createHabitableZoneRing(
+    auToSceneRadius(0.75),
     auToSceneRadius(0.95),
-    auToSceneRadius(0.99),
-    auToSceneRadius(1.64),
-    auToSceneRadius(1.67)
+    auToSceneRadius(1.68),
+    auToSceneRadius(1.77)
   );
   solarHabitableZoneRing.visible = true;
   scene.add(solarHabitableZoneRing);
@@ -2265,14 +2266,16 @@ export function createSpaceSceneEngine(container, callbacks) {
     if (cometObj) {
       const pos = cometObj.group.position.clone();
       const cfg = COMET_BY_ID.get(id);
-      const auScale = (cfg?.semiMajorAu || 2.0) / Math.max(1, cometObj.semiMajorScene);
+      const phys = cfg
+        ? computeCometPhysicalStateAtDate(cfg, simulationDate)
+        : { au: [2, 0, 0] };
       return {
         id: cometObj.id,
         name: cfg?.name || cometObj.id,
         parentId: "sun",
         hostBodyId: "sun",
         worldPos: pos,
-        au: [pos.x * auScale, pos.y * auScale, pos.z * auScale],
+        au: phys.au,
         viewDistance: 16,
         minDistance: 2.2,
         maxDistance: GLOBAL_MAX_DISTANCE,
@@ -2296,7 +2299,8 @@ export function createSpaceSceneEngine(container, callbacks) {
         id === "earth"
           ? 0
           : Math.hypot(bAu[0] - eAu[0], bAu[1] - eAu[1], bAu[2] - eAu[2]);
-      const distEarthKm = id === "moon" ? 384400 : distEarthAu * AU_KM;
+      // Real instantaneous GeoMoon distance for Moon (~356,500–406,700 km perigee/apogee) & exact AU*km for all bodies
+      const distEarthKm = distEarthAu * AU_KM;
       return {
         distEarthKm,
         distEarthAu: distEarthKm / AU_KM,
@@ -2378,9 +2382,12 @@ export function createSpaceSceneEngine(container, callbacks) {
 
     const cometObj = cometById.get(id);
     if (cometObj) {
-      const info = getTargetWorldInfo(id);
-      const cAu = info?.au || [2, 0, 0];
-      const distSunAu = Math.hypot(cAu[0], cAu[1], cAu[2]);
+      const cfg = COMET_BY_ID.get(id);
+      const phys = cfg
+        ? computeCometPhysicalStateAtDate(cfg, simulationDate)
+        : { distSunAu: 2.0, au: [2, 0, 0], velocityKms: cometObj.orbitalVelocityKms || 35 };
+      const cAu = phys.au;
+      const distSunAu = phys.distSunAu;
       const distEarthKm =
         Math.hypot(cAu[0] - eAu[0], cAu[1] - eAu[1], cAu[2] - eAu[2]) * AU_KM;
       return {
@@ -2390,7 +2397,7 @@ export function createSpaceSceneEngine(container, callbacks) {
         distSunAu,
         distSunKm: distSunAu * AU_KM,
         altitudeKm: null,
-        velocityKms: cometObj.orbitalVelocityKms || 35,
+        velocityKms: phys.velocityKms,
       };
     }
 

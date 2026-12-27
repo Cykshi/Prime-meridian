@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
+import {
+  MU_KM3_S2,
+  computeKopparapuHabitableZone,
+  computeSchwarzschildDilation,
+  solveKeplerEquation,
+  visVivaElliptical,
+} from "../utils/physicsConstants";
 
 const BG_HEX = "#03060d";
 const MONO_FONT = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -124,8 +131,8 @@ function drawVisVivaFrame(ctx, w, h, t) {
   ctx.stroke();
   ctx.restore();
 
-  // Real physical Earth transfer orbit parameters (km & km^3/s^2)
-  const mu = 398600.4418;
+  // Real physical Earth transfer orbit parameters (km & km^3/s^2) using shared IAU constants
+  const mu = MU_KM3_S2.earth;
   const e = 0.62;
   const aKm = 17420; // r_p = 6,620 km (~250 km alt), r_a = 28,220 km
 
@@ -138,16 +145,13 @@ function drawVisVivaFrame(ctx, w, h, t) {
   const focusX = cx - cVis; // Earth at left focus!
   const focusY = cy;
 
-  // Solve Kepler's Equation M = E - e*sin(E) so motion strictly obeys Kepler's 2nd Law
+  // Solve Kepler's Equation M = E - e*sin(E) via shared 3rd-order Halley solver
   const orbitPeriodSec = 4.6;
   const M = ((t / orbitPeriodSec) * Math.PI * 2) % (Math.PI * 2);
-  let E = M;
-  for (let i = 0; i < 6; i += 1) {
-    E -= (E - e * Math.sin(E) - M) / Math.max(0.05, 1 - e * Math.cos(E));
-  }
+  const E = solveKeplerEquation(M, e);
 
   const rKm = aKm * (1 - e * Math.cos(E));
-  const vKms = Math.sqrt(mu * (2 / rKm - 1 / aKm));
+  const vKms = visVivaElliptical(mu, rKm, aKm);
 
   // Position along ellipse: E = 0 -> perigee (leftmost, closest to Earth at focusX)
   const posForE = (eccAnom) => ({
@@ -422,11 +426,12 @@ function RelativityCanvas() {
     ctx.arc(bhX, bhY, rsVis, 0, Math.PI * 2);
     ctx.fill();
 
-    // 3. Probe gliding closer to & farther from the photon sphere (r = 1.15 r_s <-> 8.0 r_s)
+    // 3. Probe gliding closer to & farther from the photon sphere (r = 1.18 r_s <-> 8.0 r_s)
     const osc = 0.5 - 0.5 * Math.cos(t * 0.95); // 0 = far, 1 = close to photon sphere
-    const rOverRs = 8.0 - osc * 6.82; // 8.0 -> 1.18 r_s
-    const dilationRate = Math.sqrt(Math.max(0.04, 1 - 1 / rOverRs)); // d(tau)/dt
-    const earthHrsPerLocalHr = 1 / dilationRate;
+    const gr = computeSchwarzschildDilation(8.0 - osc * 6.82);
+    const rOverRs = gr.rOverRs;
+    const dilationRate = gr.stationaryRate; // d(tau)/dt = sqrt(1 - r_s/r)
+    const earthHrsPerLocalHr = gr.stationaryFactor;
 
     // Advance Earth clock at steady rate, Local clock slowed strictly by sqrt(1 - r_s/r)!
     const baseRate = 3.2; // rad/s
@@ -496,36 +501,45 @@ function RelativityCanvas() {
 // ============================================================================
 
 const HZ_STELLAR_PRESETS = [
-  {
-    label: "M4V · 0.01 L☉",
-    innerAu: 0.1,
-    outerAu: 0.19,
-    innerR: 18,
-    outerR: 28,
-    starR: 6.5,
-    coreRgb: [255, 210, 185],
-    glowRgb: [249, 115, 22],
-  },
-  {
-    label: "G2V · 1.0 L☉",
-    innerAu: 0.95,
-    outerAu: 1.67,
-    innerR: 31,
-    outerR: 45,
-    starR: 9.0,
-    coreRgb: [255, 251, 235],
-    glowRgb: [251, 191, 36],
-  },
-  {
-    label: "F2V · 4.2 L☉",
-    innerAu: 1.95,
-    outerAu: 3.42,
-    innerR: 44,
-    outerR: 60,
-    starR: 11.2,
-    coreRgb: [240, 249, 255],
-    glowRgb: [56, 189, 248],
-  },
+  (() => {
+    const hz = computeKopparapuHabitableZone(0.012, 3100);
+    return {
+      label: "M4V · 0.012 L☉",
+      innerAu: hz.consInnerAu,
+      outerAu: hz.consOuterAu,
+      innerR: 18,
+      outerR: 28,
+      starR: 6.5,
+      coreRgb: [255, 210, 185],
+      glowRgb: [249, 115, 22],
+    };
+  })(),
+  (() => {
+    const hz = computeKopparapuHabitableZone(1.0, 5778);
+    return {
+      label: "G2V · 1.0 L☉",
+      innerAu: hz.consInnerAu,
+      outerAu: hz.consOuterAu,
+      innerR: 31,
+      outerR: 45,
+      starR: 9.0,
+      coreRgb: [255, 251, 235],
+      glowRgb: [251, 191, 36],
+    };
+  })(),
+  (() => {
+    const hz = computeKopparapuHabitableZone(4.2, 6800);
+    return {
+      label: "F2V · 4.2 L☉",
+      innerAu: hz.consInnerAu,
+      outerAu: hz.consOuterAu,
+      innerR: 44,
+      outerR: 60,
+      starR: 11.2,
+      coreRgb: [240, 249, 255],
+      glowRgb: [56, 189, 248],
+    };
+  })(),
 ];
 
 function lerp(a, b, u) {
@@ -664,7 +678,7 @@ function drawHabitableZoneFrame(ctx, w, h, t) {
 
 const CATALOG_CALLOUTS = [
   { text: "TRAPPIST-1e · 40.7 ly", color: "#6ee7b7" },
-  { text: "VOYAGER 1 · 166 AU", color: "#bae6fd" },
+  { text: "VOYAGER 1 · 168.5 AU", color: "#bae6fd" },
   { text: "MANGALYAAN · MARS", color: "#fdba74" },
   { text: "CHICXULUB · 66 Ma", color: "#fde68a" },
 ];
