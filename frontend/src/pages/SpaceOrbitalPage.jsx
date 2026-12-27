@@ -1,0 +1,1412 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleDot,
+  Compass,
+  Crosshair,
+  Flame,
+  Gauge,
+  Globe2,
+  Minus,
+  Navigation,
+  Orbit,
+  Plus,
+  Radio,
+  Satellite,
+  Search,
+  Sparkles,
+  Tag,
+  X,
+} from "lucide-react";
+import {
+  ACTIVE_COMETS,
+  ACTIVE_MISSIONS,
+  BODY_BY_ID,
+  CATEGORY_FILTERS,
+  CELESTIAL_BODIES,
+  METEOR_SHOWERS,
+  QUICK_JUMP_IDS,
+  fetchEarthOrbitalCatalog,
+  fetchNearEarthAsteroids,
+  formatDistanceKm,
+  formatEtaSec,
+  formatTravelSpeed,
+  getMeteorShowerActivity,
+} from "../utils/spaceCatalog";
+import {
+  SPACE_SCENE_ENGINE_REV,
+  createSpaceSceneEngine,
+} from "../utils/spaceSceneEngine";
+import SpaceObjectInspector from "../components/SpaceObjectInspector";
+
+const GLASS_SURFACE = {
+  background: "rgba(8, 12, 22, 0.56)",
+  backdropFilter: "blur(22px) saturate(140%)",
+  WebkitBackdropFilter: "blur(22px) saturate(140%)",
+  border: "1px solid rgba(255, 255, 255, 0.09)",
+  boxShadow: "0 16px 40px rgba(0, 0, 0, 0.45)",
+};
+
+const DOCK_SURFACE = {
+  background: "rgba(8, 12, 22, 0.62)",
+  backdropFilter: "blur(22px) saturate(140%)",
+  WebkitBackdropFilter: "blur(22px) saturate(140%)",
+  border: "1px solid rgba(255, 255, 255, 0.1)",
+  boxShadow: "0 18px 46px rgba(0, 0, 0, 0.52)",
+};
+
+const LAYER_TOGGLES = [
+  { id: "orbits", label: "Orbits", Icon: Orbit },
+  { id: "labels", label: "Labels", Icon: Tag },
+  { id: "satellites", label: "Satellites", Icon: Satellite },
+  { id: "debris", label: "Debris", Icon: AlertTriangle },
+  { id: "meteors", label: "Meteors", Icon: Flame },
+  { id: "belts", label: "Belts", Icon: CircleDot },
+];
+
+const ACTIVE_PILL = {
+  background: "rgba(56, 189, 248, 0.14)",
+  borderColor: "rgba(56, 189, 248, 0.38)",
+  boxShadow: "inset 0 0 12px rgba(56, 189, 248, 0.08)",
+};
+
+const SEARCH_DROPDOWN_SURFACE = {
+  background: "rgba(8, 12, 22, 0.92)",
+  backdropFilter: "blur(24px) saturate(150%)",
+  WebkitBackdropFilter: "blur(24px) saturate(150%)",
+  border: "1px solid rgba(255, 255, 255, 0.12)",
+  boxShadow: "0 24px 56px rgba(0, 0, 0, 0.72)",
+};
+
+const THROTTLE_OPTIONS = [
+  { id: "cruise", label: "CRUISE", mult: 1 },
+  { id: "fast", label: "FAST", mult: 2 },
+  { id: "warp", label: "WARP", mult: 4 },
+];
+
+const QUICK_JUMP_LABELS = {
+  moon: "MOON",
+  earth: "EARTH",
+  iss: "ISS",
+  hubble: "HUBBLE",
+  sun: "SUN",
+  mars: "MARS",
+  jupiter: "JUPITER",
+  saturn: "SATURN",
+  jwst: "JWST",
+  "voyager-1": "VOYAGER 1",
+};
+
+function getCategoryDotColor(category, isDwarf = false) {
+  if (isDwarf) return "bg-violet-300";
+  switch (category) {
+    case "stations":
+      return "bg-sky-400";
+    case "satellites":
+      return "bg-indigo-300";
+    case "probes":
+      return "bg-amber-300";
+    case "debris":
+      return "bg-rose-400";
+    case "moons":
+      return "bg-slate-200";
+    case "meteors":
+      return "bg-orange-300";
+    case "star":
+      return "bg-amber-400";
+    default:
+      return "bg-sky-300";
+  }
+}
+
+function matchesCategoryFilter(obj, filterId) {
+  if (filterId === "all") return true;
+  if (filterId === "planets") return obj.category === "planet" && !obj.isDwarf;
+  if (filterId === "dwarf") return Boolean(obj.isDwarf);
+  return obj.category === filterId;
+}
+
+function isOrbitingBody(obj, bodyId) {
+  if (!bodyId || obj.id === bodyId) return false;
+  if (bodyId === "sun") {
+    return (
+      obj.category === "planet" ||
+      obj.parentId === "sun" ||
+      Boolean(obj.lagrange) ||
+      Boolean(obj.solarSector) ||
+      obj.subKind === "comet" ||
+      obj.subKind === "meteor-shower"
+    );
+  }
+  return obj.parentId === bodyId;
+}
+
+function getGlobalHierarchyRank(obj) {
+  if (obj.category === "star") return 0;
+  if (obj.category === "planet" && !obj.isDwarf) return 1;
+  if (obj.isDwarf) return 2;
+  if (obj.category === "moons") return 3;
+  if (obj.category === "stations" || obj.id === "hubble") return 4;
+  if (obj.category === "probes") return 5;
+  if (obj.category === "satellites") return 6;
+  if (obj.category === "debris") return 7;
+  if (obj.category === "meteors") return 8;
+  return 9;
+}
+
+function formatOrbitCountBadge(count) {
+  if (!count || count <= 0) return null;
+  if (count >= 350) return `${Math.floor(count / 50) * 50}+ orbiting`;
+  return `${count} orbiting`;
+}
+
+function getParentDisplayName(parentId) {
+  if (!parentId) return "Solar System Barycenter";
+  return BODY_BY_ID.get(parentId)?.name || "Sun";
+}
+
+function SpaceOrbitalPage() {
+  const mountRef = useRef(null);
+  const engineRef = useRef(null);
+  const searchBoxRef = useRef(null);
+  const panelRef = useRef(null);
+  const zoomHoldTimerRef = useRef(null);
+  const zoomHeldRef = useRef(false);
+
+  // Live CelesTrak GP Earth satellites & debris
+  const [earthCatalog, setEarthCatalog] = useState({
+    loading: true,
+    source: "Loading CelesTrak GP...",
+    objects: [],
+  });
+
+  // Live NASA/JPL CAD Near-Earth Asteroids
+  const [neoCatalog, setNeoCatalog] = useState({
+    loading: true,
+    source: "Loading NASA/JPL CAD...",
+    objects: [],
+  });
+
+  // Current visited body, exact parked camera target, panel mode ('global' vs 'sector') & selected object
+  const [focusBodyId, setFocusBodyId] = useState("moon");
+  const [parkedTargetId, setParkedTargetId] = useState("moon");
+  const [panelViewMode, setPanelViewMode] = useState("sector");
+  const [selectedId, setSelectedId] = useState(null);
+  const [hoveredId, setHoveredId] = useState(null);
+  const [liveTelemetry, setLiveTelemetry] = useState(null);
+
+  // Unified bottom-dock scene layer toggles
+  const [layers, setLayers] = useState({
+    orbits: true,
+    labels: true,
+    satellites: true,
+    debris: true,
+    meteors: true,
+    belts: true,
+  });
+
+  // Spaceship flight telemetry & controls
+  const [flightState, setFlightState] = useState({
+    inFlight: false,
+    originName: "Moon",
+    destName: "Moon",
+    destId: "moon",
+    speedKms: 0,
+    remainingKm: 0,
+    etaSec: 0,
+    progress: 1,
+  });
+  const [throttleId, setThrottleId] = useState("cruise");
+  const [isPaused, setIsPaused] = useState(false);
+
+  // Universal top search & right-side collapsible panel controls
+  const [globalQuery, setGlobalQuery] = useState("");
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [panelFilterQuery, setPanelFilterQuery] = useState("");
+
+  // Load 2-hour cached CelesTrak GP Earth satellite & debris catalog + 6-hour cached NASA/JPL NEOs
+  useEffect(() => {
+    let active = true;
+    fetchEarthOrbitalCatalog().then((res) => {
+      if (!active) return;
+      setEarthCatalog({
+        loading: false,
+        source: res.source,
+        objects: res.objects,
+      });
+      engineRef.current?.setEarthSatellites(res.objects);
+    });
+    fetchNearEarthAsteroids().then((res) => {
+      if (!active) return;
+      setNeoCatalog({
+        loading: false,
+        source: res.source,
+        objects: res.objects,
+      });
+      engineRef.current?.setNearEarthAsteroids(res.objects);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Build unified catalog index across all planets, moons, 2026 probes, live satellites/debris, meteor showers, NEOs & comets
+  const allObjects = useMemo(() => {
+    const bodyEntries = CELESTIAL_BODIES.map((b) => ({
+      id: b.id,
+      name: b.name,
+      fullName: b.fullName || b.name,
+      category: b.category,
+      isDwarf: Boolean(b.isDwarf),
+      type: b.type,
+      parentId: b.parentId,
+      orbitingBody: getParentDisplayName(b.parentId),
+      altitudeLabel:
+        b.orbitAu > 0
+          ? `${b.orbitAu.toFixed(2)} AU from Sun`
+          : b.localOrbitKm
+            ? `${b.localOrbitKm.toLocaleString()} km`
+            : "0 AU (Center)",
+      orbitalVelocityKms: b.orbitalVelocityKms,
+      agency: b.agency,
+      noradId: null,
+      description: b.description,
+    }));
+
+    const missionEntries = ACTIVE_MISSIONS.map((m) => ({
+      id: m.id,
+      name: m.name,
+      fullName: m.fullName,
+      category: m.category,
+      type: m.type,
+      parentId: m.parentId,
+      lagrange: m.lagrange || null,
+      solarSector: Boolean(m.solarSector),
+      orbitingBody: m.lagrange
+        ? `Sun–Earth ${m.lagrange}`
+        : getParentDisplayName(m.parentId),
+      altitudeLabel:
+        typeof m.heliocentricAu === "number"
+          ? `${m.heliocentricAu.toFixed(2)} AU`
+          : `${m.altitudeKm.toLocaleString()} km`,
+      orbitalVelocityKms: m.orbitalVelocityKms,
+      agency: m.agency,
+      noradId: m.noradId || null,
+      description: m.description,
+    }));
+
+    const earthSatEntries = earthCatalog.objects.map((s) => ({
+      id: s.id,
+      name: s.name,
+      fullName: s.fullName || s.name,
+      category: s.category,
+      group: s.group,
+      type: s.type,
+      parentId: "earth",
+      orbitingBody: "Earth",
+      altitudeLabel: `${(s.altitudeKm || 420).toLocaleString()} km`,
+      orbitalVelocityKms: s.orbitalVelocityKms || 7.66,
+      agency: s.agency,
+      noradId: s.catnr,
+      rawSat: s,
+      description: `Live Earth-orbiting ${s.type.toLowerCase()} propagated via SGP4/SDP4.`,
+    }));
+
+    const showerEntries = METEOR_SHOWERS.map((s) => {
+      const act = getMeteorShowerActivity(s);
+      return {
+        ...s,
+        orbitingBody: "Earth Orbit Crossing (1.0 AU)",
+        altitudeLabel: `${act.badge} · ${s.entrySpeedKms} km/s`,
+        activity: act,
+        noradId: null,
+      };
+    });
+
+    const neoEntries = neoCatalog.objects.map((n) => ({
+      ...n,
+      orbitingBody: "Earth Close-Approach",
+      altitudeLabel: `${n.missDistLd} LD · ${n.relVelocityKms} km/s`,
+      noradId: null,
+    }));
+
+    const cometEntries = ACTIVE_COMETS.map((c) => ({
+      ...c,
+      orbitingBody: "Sun (Eccentric Orbit)",
+      altitudeLabel: `${c.semiMajorAu.toFixed(2)} AU · ${c.orbitalVelocityKms} km/s`,
+      noradId: null,
+    }));
+
+    return [
+      ...bodyEntries,
+      ...missionEntries,
+      ...showerEntries,
+      ...neoEntries,
+      ...cometEntries,
+      ...earthSatEntries,
+    ];
+  }, [earthCatalog.objects, neoCatalog.objects]);
+
+  const objectById = useMemo(
+    () => new Map(allObjects.map((item) => [item.id, item])),
+    [allObjects]
+  );
+
+  // Mount 60fps Three.js Solar System & Spaceship Flight Engine
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return undefined;
+
+    const engine = createSpaceSceneEngine(container, {
+      onFlightUpdate: (status) => {
+        setFlightState(status);
+      },
+      onSelectObject: (id) => {
+        setSelectedId(id);
+        if (BODY_BY_ID.has(id)) {
+          setFocusBodyId(id);
+          setPanelViewMode("sector");
+        }
+        setPanelCollapsed(false);
+      },
+      onEmptyClick: () => {
+        setPanelCollapsed(true);
+      },
+      onHoverChange: (id) => {
+        setHoveredId(id);
+      },
+      onArrival: (arrivedId, hostBodyId) => {
+        setParkedTargetId(arrivedId);
+        const nextSector = BODY_BY_ID.has(arrivedId)
+          ? arrivedId
+          : hostBodyId || arrivedId;
+        if (BODY_BY_ID.has(nextSector)) {
+          setFocusBodyId(nextSector);
+        }
+      },
+    });
+
+    engineRef.current = engine;
+    engine.setLayerVisibility(layers);
+    if (earthCatalog.objects.length > 0) {
+      engine.setEarthSatellites(earthCatalog.objects);
+    }
+    if (neoCatalog.objects.length > 0) {
+      engine.setNearEarthAsteroids(neoCatalog.objects);
+    }
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+    // Remount cleanly if spaceSceneEngine hot-reloads during dev; earthCatalog & neoCatalog flow via setters
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [SPACE_SCENE_ENGINE_REV]);
+
+  // Sync unified HUD layer toggles, category filter, selected orbit ring, and live 4Hz inspector telemetry
+  useEffect(() => {
+    engineRef.current?.setLayerVisibility(layers);
+  }, [layers]);
+
+  useEffect(() => {
+    engineRef.current?.setCategoryFilter(categoryFilter);
+  }, [categoryFilter]);
+
+  useEffect(() => {
+    engineRef.current?.selectObjectById(selectedId);
+    if (!selectedId) return undefined;
+    const refresh = () => {
+      const data = engineRef.current?.getLiveTelemetry(selectedId) || null;
+      setLiveTelemetry({ id: selectedId, data });
+    };
+    const rafId = window.requestAnimationFrame(refresh);
+    const timer = window.setInterval(refresh, 300);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearInterval(timer);
+    };
+  }, [selectedId]);
+
+  // Close universal search dropdown on outside click or Escape
+  useEffect(() => {
+    if (!globalSearchOpen) return undefined;
+    const handlePointer = (e) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+        setGlobalSearchOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === "Escape") setGlobalSearchOpen(false);
+    };
+    document.addEventListener("pointerdown", handlePointer);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointer);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, [globalSearchOpen]);
+
+  // Fly straight to any celestial body (drilling into its sector list) or spacecraft/meteor (opening its inspector)
+  const handleFlyTo = useCallback((targetId, { inspect = false } = {}) => {
+    if (!targetId) return;
+    engineRef.current?.flyTo(targetId);
+    const isBody = BODY_BY_ID.has(targetId);
+    if (isBody) {
+      setFocusBodyId(targetId);
+      setPanelViewMode("sector");
+      setCategoryFilter("all");
+      setPanelFilterQuery("");
+      setSelectedId(inspect ? targetId : null);
+    } else {
+      const parent = objectById.get(targetId)?.parentId;
+      if (parent && BODY_BY_ID.has(parent)) {
+        setFocusBodyId(parent);
+        setPanelViewMode("sector");
+      }
+      setSelectedId(targetId);
+    }
+    setPanelCollapsed(false);
+    setGlobalSearchOpen(false);
+    setGlobalQuery("");
+    setIsPaused(false);
+  }, [objectById]);
+
+  const handleInspectOnly = useCallback((targetId) => {
+    if (!targetId) return;
+    if (BODY_BY_ID.has(targetId)) {
+      setFocusBodyId(targetId);
+      setPanelViewMode("sector");
+      setCategoryFilter("all");
+      setPanelFilterQuery("");
+    }
+    setSelectedId(targetId);
+    setPanelCollapsed(false);
+  }, []);
+
+  const handleDrillIntoSector = useCallback((bodyId) => {
+    if (!bodyId || !BODY_BY_ID.has(bodyId)) return;
+    setFocusBodyId(bodyId);
+    setPanelViewMode("sector");
+    setSelectedId(null);
+    setCategoryFilter("all");
+    setPanelFilterQuery("");
+    setPanelCollapsed(false);
+  }, []);
+
+  const handleBackNavigation = useCallback(() => {
+    const currentBody = BODY_BY_ID.get(focusBodyId);
+    // Inside a moon -> step up to its parent planet/dwarf planet sector; otherwise -> Main Solar System Big List
+    if (
+      currentBody &&
+      currentBody.category === "moons" &&
+      currentBody.parentId &&
+      BODY_BY_ID.has(currentBody.parentId)
+    ) {
+      setFocusBodyId(currentBody.parentId);
+      setPanelViewMode("sector");
+    } else {
+      setPanelViewMode("global");
+    }
+    setSelectedId(null);
+    setCategoryFilter("all");
+    setPanelFilterQuery("");
+  }, [focusBodyId]);
+
+  const handleOpenGlobalList = useCallback(() => {
+    setPanelViewMode("global");
+    setSelectedId(null);
+    setCategoryFilter("all");
+    setPanelFilterQuery("");
+  }, []);
+
+  const handleZoomOverview = useCallback(() => {
+    engineRef.current?.zoomToOverview();
+    setParkedTargetId("sun");
+    setPanelViewMode("global");
+    setSelectedId(null);
+    setIsPaused(false);
+  }, []);
+
+  const stopContinuousZoom = useCallback(() => {
+    if (zoomHoldTimerRef.current) {
+      window.clearTimeout(zoomHoldTimerRef.current);
+      zoomHoldTimerRef.current = null;
+    }
+    engineRef.current?.setContinuousZoom(0);
+  }, []);
+
+  const startZoomPress = useCallback(
+    (dir) => {
+      stopContinuousZoom();
+      zoomHeldRef.current = false;
+      zoomHoldTimerRef.current = window.setTimeout(() => {
+        zoomHeldRef.current = true;
+        engineRef.current?.setContinuousZoom(dir);
+      }, 150);
+    },
+    [stopContinuousZoom]
+  );
+
+  const endZoomPress = useCallback(
+    (dir) => {
+      const wasHeld = zoomHeldRef.current;
+      stopContinuousZoom();
+      if (!wasHeld) {
+        engineRef.current?.zoomByFactor(dir < 0 ? 0.65 : 1.55);
+      }
+      zoomHeldRef.current = false;
+    },
+    [stopContinuousZoom]
+  );
+
+  // Keyboard shortcuts: + / = zooms in, - zooms out (ignored while typing in an input)
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        engineRef.current?.zoomByFactor(0.75);
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        engineRef.current?.zoomByFactor(1.35);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", stopContinuousZoom);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", stopContinuousZoom);
+      stopContinuousZoom();
+    };
+  }, [stopContinuousZoom]);
+
+  const handleThrottleChange = useCallback((option) => {
+    setThrottleId(option.id);
+    engineRef.current?.setThrottle(option.mult);
+  }, []);
+
+  const handleToggleLayer = useCallback((layerId) => {
+    setLayers((prev) => ({ ...prev, [layerId]: !prev[layerId] }));
+  }, []);
+
+  const handleToggleTrack = useCallback(() => {
+    setIsPaused((prev) => {
+      const nextPaused = !prev;
+      engineRef.current?.setTrackingPaused(nextPaused);
+      // If re-enabling track while a distant object is selected, lock onto it smoothly
+      if (!nextPaused && selectedId) {
+        engineRef.current?.selectObjectById(selectedId);
+      }
+      return nextPaused;
+    });
+  }, [selectedId]);
+
+  // Relevance-ranked global search across all planets, moons, probes, stations, satellites & debris:
+  // 0: Exact name match | 1: Name starts with query | 2: Word-boundary match | 3: Substring in name | 4: Parent/agency/NORAD
+  const globalSearchMatches = useMemo(() => {
+    const q = globalQuery.trim().toLowerCase();
+    if (!q) return [];
+
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const wordBoundaryRe = new RegExp(`\\b${escaped}`, "i");
+    const heroBonus = new Set([
+      "hubble",
+      "iss",
+      "tiangong",
+      "jwst",
+      "voyager-1",
+      "voyager-2",
+      "moon",
+      "earth",
+      "mars",
+      "jupiter",
+      "saturn",
+      "sun",
+      "shower-quadrantids",
+      "shower-perseids",
+      "shower-geminids",
+      "neo-99942-apophis",
+      "comet-1p-halley",
+      "comet-67p",
+      "comet-c2023-a3",
+    ]);
+    const catWeight = {
+      star: 0,
+      planet: 1,
+      stations: 1,
+      meteors: 2,
+      probes: 2,
+      moons: 2,
+      satellites: 4,
+      debris: 5,
+    };
+
+    const scored = [];
+    for (let i = 0; i < allObjects.length; i += 1) {
+      const obj = allObjects[i];
+      const nameL = (obj.name || "").toLowerCase();
+      const fullL = (obj.fullName || "").toLowerCase();
+
+      let tier = 99;
+      if (nameL === q || fullL === q) {
+        tier = 0;
+      } else if (nameL.startsWith(q) || fullL.startsWith(q)) {
+        tier = 1;
+      } else if (wordBoundaryRe.test(nameL) || wordBoundaryRe.test(fullL)) {
+        tier = 2;
+      } else if (nameL.includes(q) || fullL.includes(q)) {
+        tier = 3;
+      } else {
+        const meta = `${obj.orbitingBody || ""} ${obj.noradId || ""} ${obj.agency || ""} ${obj.type || ""} ${obj.parentBody || ""} ${obj.designation || ""}`.toLowerCase();
+        if (meta.includes(q)) {
+          tier = 4;
+        }
+      }
+
+      if (tier < 99) {
+        const subRank =
+          (heroBonus.has(obj.id) ? 0 : 10) + (catWeight[obj.category] ?? 4);
+        scored.push({ obj, tier, subRank, len: nameL.length });
+      }
+    }
+
+    scored.sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        a.subRank - b.subRank ||
+        a.len - b.len ||
+        a.obj.name.localeCompare(b.obj.name)
+    );
+    return scored.slice(0, 14).map((entry) => entry.obj);
+  }, [allObjects, globalQuery]);
+
+  // Precompute live orbiting child counts for every celestial body (Sun, planets, dwarf planets, moons)
+  const orbitCountByBody = useMemo(() => {
+    const counts = new Map();
+    for (const body of CELESTIAL_BODIES) {
+      let count = 0;
+      for (let i = 0; i < allObjects.length; i += 1) {
+        if (isOrbitingBody(allObjects[i], body.id)) count += 1;
+      }
+      counts.set(body.id, count);
+    }
+    return counts;
+  }, [allObjects]);
+
+  // Base unfiltered scope: either Main Big List ('global') OR everything orbiting active body ('sector')
+  const scopedBaseObjects = useMemo(() => {
+    if (panelViewMode === "global") return allObjects;
+    return allObjects.filter((obj) => isOrbitingBody(obj, focusBodyId));
+  }, [allObjects, panelViewMode, focusBodyId]);
+
+  // Live per-category counts for the single-row filter pill bar
+  const categoryCounts = useMemo(() => {
+    const map = {};
+    for (const cat of CATEGORY_FILTERS) {
+      if (cat.id === "all") {
+        map.all = scopedBaseObjects.length;
+      } else if (cat.id === "meteors" && panelViewMode === "sector") {
+        // When checking METEORS pill, count all meteors in scope (or globally if none local)
+        const localMeteors = scopedBaseObjects.filter((o) => o.category === "meteors").length;
+        map.meteors = localMeteors > 0 ? localMeteors : allObjects.filter((o) => o.category === "meteors").length;
+      } else {
+        let c = 0;
+        for (let i = 0; i < scopedBaseObjects.length; i += 1) {
+          if (matchesCategoryFilter(scopedBaseObjects[i], cat.id)) c += 1;
+        }
+        map[cat.id] = c;
+      }
+    }
+    return map;
+  }, [scopedBaseObjects, allObjects, panelViewMode]);
+
+  // Visible pill set: full 9 pills in 'global' & Sun sector; streamlined pills in planetary/lunar sectors
+  const visibleCategoryPills = useMemo(() => {
+    if (panelViewMode === "global" || focusBodyId === "sun") {
+      return CATEGORY_FILTERS;
+    }
+    return CATEGORY_FILTERS.filter(
+      (c) => c.id !== "planets" && c.id !== "dwarf"
+    );
+  }, [panelViewMode, focusBodyId]);
+
+  // Filtered & hierarchically sorted list for the active right-panel view ('global' or 'sector')
+  const displayedObjects = useMemo(() => {
+    const q = panelFilterQuery.trim().toLowerCase();
+
+    // If user explicitly taps METEORS inside a sector with no local meteors, show all Solar System meteors & NEOs
+    const basePool =
+      categoryFilter === "meteors" &&
+      panelViewMode === "sector" &&
+      !scopedBaseObjects.some((o) => o.category === "meteors")
+        ? allObjects.filter((o) => o.category === "meteors")
+        : scopedBaseObjects;
+
+    const list = basePool.filter((obj) => {
+      if (!matchesCategoryFilter(obj, categoryFilter)) return false;
+      if (!q) return true;
+      return `${obj.name} ${obj.fullName || ""} ${obj.type} ${obj.orbitingBody || ""} ${obj.agency || ""} ${obj.noradId || ""} ${obj.parentBody || ""}`
+        .toLowerCase()
+        .includes(q);
+    });
+
+    if (categoryFilter === "meteors") {
+      list.sort((a, b) => {
+        const rank = (o) => {
+          if (o.subKind === "meteor-shower") {
+            return o.activity?.isPeaking
+              ? 0
+              : o.activity?.isActive
+                ? 1
+                : 2 + (o.activity?.daysUntilPeak || 99) / 1000;
+          }
+          if (o.subKind === "neo") return o.isLiveCad ? 4 : 5;
+          return 6;
+        };
+        return rank(a) - rank(b);
+      });
+      return list;
+    }
+
+    if (panelViewMode === "global") {
+      // Hierarchical Solar System Master Order: Sun -> Planets -> Dwarf -> Moons -> Stations -> Probes -> Satellites -> Debris -> Meteors
+      list.sort((a, b) => getGlobalHierarchyRank(a) - getGlobalHierarchyRank(b));
+      return list;
+    }
+
+    // Sector order: Planets/Dwarf -> Moons -> Stations -> Probes -> Meteors/NEOs -> Satellites -> Debris
+    const sectorOrder = {
+      planet: 0,
+      moons: 1,
+      stations: 2,
+      probes: 3,
+      meteors: 4,
+      satellites: 5,
+      debris: 6,
+    };
+    list.sort((a, b) => {
+      const ra = a.isDwarf ? 0.5 : (sectorOrder[a.category] ?? 9);
+      const rb = b.isDwarf ? 0.5 : (sectorOrder[b.category] ?? 9);
+      return ra - rb;
+    });
+    return list;
+  }, [allObjects, scopedBaseObjects, panelViewMode, categoryFilter, panelFilterQuery]);
+
+  const selectedObj = selectedId ? objectById.get(selectedId) || null : null;
+  const hoveredObj = hoveredId ? objectById.get(hoveredId) || null : null;
+  const focusBody = BODY_BY_ID.get(focusBodyId) || null;
+  const focusBodyName = focusBody?.name || "Moon";
+  const focusParentBody =
+    focusBody?.category === "moons" && focusBody.parentId
+      ? BODY_BY_ID.get(focusBody.parentId) || null
+      : null;
+  const backButtonLabel = focusParentBody ? focusParentBody.name : "Solar System";
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#02040a] text-white select-none">
+      {/* 60fps Three.js 3D Solar System & Orbital Canvas */}
+      <div
+        ref={mountRef}
+        aria-label="3D Space and Orbital Solar System Simulator"
+        className="pointer-events-auto h-full w-full touch-none"
+      />
+
+      {/* Subtle Hover Tooltip Pill when cursor snaps onto an object in 3D space */}
+      {hoveredObj && !flightState.inFlight && (
+        <div
+          style={GLASS_SURFACE}
+          className="pointer-events-none fixed bottom-24 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-xs"
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${getCategoryDotColor(hoveredObj.category)}`}
+          />
+          <span className="font-semibold text-white">{hoveredObj.name}</span>
+          <span className="text-[11px] text-slate-400">{hoveredObj.type}</span>
+        </div>
+      )}
+
+      {/* Top-Left / Center Universal Search Bar + Single-Row Quick Jump Strip */}
+      <div className="pointer-events-none fixed top-4 right-4 left-16 z-40 flex flex-col items-start gap-2 md:right-[24rem]">
+        <div
+          ref={searchBoxRef}
+          className="pointer-events-auto relative z-50 w-full max-w-md"
+        >
+          <div
+            style={GLASS_SURFACE}
+            className="flex items-center gap-2 rounded-2xl px-3.5 py-2 transition focus-within:border-sky-400/45"
+          >
+            <Search size={14} className="shrink-0 text-slate-400" />
+            <input
+              type="text"
+              value={globalQuery}
+              onFocus={() => {
+                if (globalQuery.trim().length > 0) setGlobalSearchOpen(true);
+              }}
+              onChange={(e) => {
+                setGlobalQuery(e.target.value);
+                setGlobalSearchOpen(e.target.value.trim().length > 0);
+              }}
+              placeholder="Search planet, moon, satellite, probe, meteor shower, or NEO..."
+              aria-label="Search Solar System and Earth orbital catalog"
+              className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-slate-400 focus:outline-none"
+            />
+            {globalQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGlobalQuery("");
+                  setGlobalSearchOpen(false);
+                }}
+                aria-label="Clear global search"
+                className="rounded-lg p-0.5 text-slate-400 hover:text-white"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          {globalSearchOpen && (
+            <div
+              style={SEARCH_DROPDOWN_SURFACE}
+              className="sidebar-scroll absolute top-[calc(100%+8px)] right-0 left-0 z-[60] max-h-72 overflow-y-auto rounded-2xl p-1.5 shadow-2xl"
+            >
+              {globalSearchMatches.length === 0 ? (
+                <p className="px-3 py-4 text-center text-xs text-slate-400">
+                  No celestial bodies or spacecraft match &ldquo;{globalQuery}&rdquo;.
+                </p>
+              ) : (
+                <div className="space-y-0.5">
+                  {globalSearchMatches.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleFlyTo(item.id)}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.08]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`h-2 w-2 shrink-0 rounded-full ${getCategoryDotColor(item.category)}`}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-white">
+                            {item.name}
+                          </p>
+                          <p className="truncate text-[10px] text-slate-400">
+                            {item.type} · {item.orbitingBody}
+                            {item.noradId ? ` · NORAD ${item.noradId}` : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-lg border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 font-mono text-[9px] font-semibold tracking-wider text-sky-200 uppercase">
+                        FLY TO
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Single-Row Quick Jump Bar — cleanly dimmed/hidden while search dropdown is open so zero overlap */}
+        <div
+          className={`relative z-20 flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto py-0.5 transition-opacity duration-150 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+            globalSearchOpen
+              ? "pointer-events-none opacity-0"
+              : "pointer-events-auto opacity-100"
+          }`}
+        >
+          {QUICK_JUMP_IDS.map((id) => {
+            const isActive =
+              flightState.inFlight
+                ? flightState.destId === id
+                : focusBodyId === id || selectedId === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleFlyTo(id)}
+                style={isActive ? ACTIVE_PILL : GLASS_SURFACE}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[10px] font-medium tracking-wider uppercase transition-colors ${
+                  isActive
+                    ? "text-sky-100"
+                    : "text-slate-200 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                {QUICK_JUMP_LABELS[id]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Compact Floating Transit Telemetry Pill (Shown directly above bottom dock ONLY during flight) */}
+      {flightState.inFlight && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+          <div
+            style={DOCK_SURFACE}
+            className="pointer-events-auto relative flex items-center gap-3 overflow-hidden rounded-full px-4 py-1.5 text-xs"
+          >
+            <div className="pointer-events-none absolute top-0 right-0 left-0 h-[2px] bg-white/5">
+              <div
+                className="h-full bg-sky-400 transition-[width] duration-75"
+                style={{ width: `${Math.round(flightState.progress * 100)}%` }}
+              />
+            </div>
+            <Navigation size={12} className="shrink-0 animate-pulse text-sky-300" />
+            <span className="font-semibold tracking-wide text-white uppercase">
+              {flightState.originName} → {flightState.destName}
+            </span>
+            <span className="h-3.5 w-px bg-white/15" />
+            <span className="inline-flex items-center gap-1 font-mono font-bold text-sky-200">
+              <Gauge size={11} className="text-sky-300" />
+              {formatTravelSpeed(flightState.speedKms)}
+            </span>
+            <span className="hidden font-mono text-slate-300 sm:inline">
+              {formatDistanceKm(flightState.remainingKm)}
+            </span>
+            <span className="font-mono font-semibold text-emerald-300">
+              ETA {formatEtaSec(flightState.etaSec)}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Unified Main-Screen Bottom Control Dock (All Layer Toggles + Flight & Camera Controls) */}
+      <div className="pointer-events-none fixed inset-x-4 bottom-4 z-20 flex justify-center">
+        <div
+          style={DOCK_SURFACE}
+          className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {/* Scene Layer Toggles: Orbits, Labels, Satellites, Debris, Meteors, Belts */}
+          <div className="flex shrink-0 items-center gap-1">
+            {LAYER_TOGGLES.map(({ id, label, Icon }) => {
+              const active = layers[id];
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleToggleLayer(id)}
+                  aria-pressed={active}
+                  style={active ? ACTIVE_PILL : undefined}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                    active
+                      ? "text-sky-100"
+                      : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
+                  }`}
+                >
+                  <Icon size={12} className={active ? "text-sky-300" : "text-slate-400"} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mx-1 h-6 w-px shrink-0 bg-white/10" />
+
+          {/* Flight & Camera Controls: Track, Overview, Speed (CRUISE / FAST / WARP) */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleTrack}
+              aria-pressed={!isPaused}
+              title={
+                isPaused
+                  ? "Resume camera tracking lock"
+                  : `Tracking ${selectedObj?.name || focusBodyName}`
+              }
+              style={!isPaused ? ACTIVE_PILL : undefined}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                !isPaused
+                  ? "text-sky-100"
+                  : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
+              }`}
+            >
+              <Crosshair size={12} className={!isPaused ? "text-sky-300" : "text-slate-400"} />
+              <span>Track</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleZoomOverview}
+              title="Zoom out to wide Solar System overview"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider text-slate-200 transition-colors hover:border-sky-400/35 hover:bg-sky-500/15 hover:text-sky-100"
+            >
+              <Globe2 size={12} className="text-sky-300" />
+              <span>Overview</span>
+            </button>
+
+            {/* Zoom Out (−) & Zoom In (+) Controls — Click or Press-and-Hold */}
+            <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-white/[0.08] bg-black/35 p-0.5">
+              <button
+                type="button"
+                onPointerDown={() => startZoomPress(1)}
+                onPointerUp={() => endZoomPress(1)}
+                onPointerLeave={stopContinuousZoom}
+                onPointerCancel={stopContinuousZoom}
+                aria-label="Zoom out"
+                title="Zoom Out (−) · Hold for continuous zoom"
+                className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white active:bg-sky-500/20 active:text-sky-100"
+              >
+                <Minus size={12} />
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => startZoomPress(-1)}
+                onPointerUp={() => endZoomPress(-1)}
+                onPointerLeave={stopContinuousZoom}
+                onPointerCancel={stopContinuousZoom}
+                aria-label="Zoom in"
+                title="Zoom In (+) · Hold for continuous zoom"
+                className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white active:bg-sky-500/20 active:text-sky-100"
+              >
+                <Plus size={12} />
+              </button>
+            </div>
+
+            {/* Speed Selector: CRUISE / FAST / WARP */}
+            <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-white/[0.08] bg-black/35 p-0.5">
+              {THROTTLE_OPTIONS.map((opt) => {
+                const active = throttleId === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleThrottleChange(opt)}
+                    style={active ? ACTIVE_PILL : undefined}
+                    className={`rounded-lg border px-2 py-1 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
+                      active
+                        ? "text-sky-100"
+                        : "border-transparent text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Right-Side Collapsible Rounded-Glass Panel (Objects Around Current Body OR Selected Telemetry Card) */}
+      {panelCollapsed ? (
+        <div className="pointer-events-none fixed top-4 right-4 z-20 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setPanelCollapsed(false)}
+            style={GLASS_SURFACE}
+            aria-expanded="false"
+            aria-label="Expand Space & Orbital panel"
+            className="pointer-events-auto group flex items-center gap-2.5 rounded-full px-3.5 py-2 text-left text-white transition-colors hover:bg-white/10"
+          >
+            <span className="flex h-6 w-6 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/15 text-sky-300">
+              <Orbit size={13} />
+            </span>
+            <span className="text-xs font-semibold tracking-wide">
+              {selectedObj
+                ? selectedObj.name
+                : panelViewMode === "global"
+                  ? "Solar System"
+                  : `${focusBodyName} Sector`}
+            </span>
+            <span className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+              {displayedObjects.length}
+            </span>
+            <ChevronDown
+              size={14}
+              className="text-slate-300 transition-transform group-hover:translate-y-0.5"
+            />
+          </button>
+        </div>
+      ) : (
+        <div
+          ref={panelRef}
+          className="pointer-events-none fixed top-4 right-4 bottom-24 z-20 flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col"
+        >
+          {selectedObj ? (
+            <SpaceObjectInspector
+              obj={selectedObj}
+              telemetry={
+                liveTelemetry?.id === selectedObj.id ? liveTelemetry.data : null
+              }
+              focusBodyName={focusBodyName}
+              isInOrbit={!flightState.inFlight && parkedTargetId === selectedObj.id}
+              onFlyTo={(id) => handleFlyTo(id, { inspect: true })}
+              onSelectMoonOrParent={(id) => handleFlyTo(id, { inspect: true })}
+              onClose={() => setSelectedId(null)}
+              onCollapse={() => setPanelCollapsed(true)}
+            />
+          ) : (
+            <aside
+              style={GLASS_SURFACE}
+              className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl p-4"
+            >
+              {/* === SOLAR SYSTEM MASTER LIST ('global') OR BODY SECTOR DRILL-DOWN ('sector') === */}
+              <div className="flex min-h-0 flex-1 flex-col">
+                {/* Top Navigation Bar: Back Button + Breadcrumb (in sector mode) OR Overview Zoom (in global mode) */}
+                {panelViewMode === "sector" && (
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleBackNavigation}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-sky-100 transition-colors hover:border-sky-400/40 hover:bg-sky-500/15"
+                      >
+                        <ArrowLeft size={11} />
+                        <span>{backButtonLabel}</span>
+                      </button>
+
+                      {/* Clickable Breadcrumb Trail */}
+                      <nav
+                        aria-label="Sector breadcrumb"
+                        className="flex min-w-0 items-center gap-0.5 truncate text-[10px] text-slate-400"
+                      >
+                        <button
+                          type="button"
+                          onClick={handleOpenGlobalList}
+                          className="shrink-0 transition-colors hover:text-sky-200"
+                        >
+                          Solar System
+                        </button>
+                        {focusParentBody && (
+                          <>
+                            <ChevronRight size={10} className="shrink-0 text-slate-500" />
+                            <button
+                              type="button"
+                              onClick={() => handleDrillIntoSector(focusParentBody.id)}
+                              className="shrink-0 transition-colors hover:text-sky-200"
+                            >
+                              {focusParentBody.name}
+                            </button>
+                          </>
+                        )}
+                        <ChevronRight size={10} className="shrink-0 text-slate-500" />
+                        <span className="truncate font-medium text-slate-200">
+                          {focusBodyName}
+                        </span>
+                      </nav>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mb-3 flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-500/15 text-sky-300">
+                      <Orbit size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <h1 className="truncate text-sm font-bold text-white">
+                        {panelViewMode === "global"
+                          ? "Solar System"
+                          : categoryFilter === "meteors" &&
+                              !scopedBaseObjects.some((o) => o.category === "meteors")
+                            ? "Meteors & NEOs"
+                            : `${focusBodyName} Sector`}
+                      </h1>
+                      <p className="truncate text-[11px] text-slate-400">
+                        {panelViewMode === "global"
+                          ? `${allObjects.length} tracked worlds, probes, sats & NEOs`
+                          : focusBodyId === "earth"
+                            ? `${earthCatalog.objects.length} live SGP4 · ${neoCatalog.objects.length} NEOs`
+                            : `Everything orbiting ${focusBodyName}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <span className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-sky-200">
+                      {displayedObjects.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPanelCollapsed(true)}
+                      aria-label="Minimize Space & Orbital panel"
+                      title="Minimize panel"
+                      className="rounded-xl border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <ChevronUp size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search / Filter Input */}
+                <div className="mb-2.5 flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-2.5 py-1.5 focus-within:border-sky-400/45">
+                  <Search size={12} className="shrink-0 text-slate-400" />
+                  <input
+                    type="text"
+                    value={panelFilterQuery}
+                    onChange={(e) => setPanelFilterQuery(e.target.value)}
+                    placeholder={
+                      panelViewMode === "global"
+                        ? "Filter entire Solar System..."
+                        : `Filter ${focusBodyName} objects...`
+                    }
+                    aria-label={
+                      panelViewMode === "global"
+                        ? "Filter entire Solar System catalog"
+                        : `Filter objects around ${focusBodyName}`
+                    }
+                    className="min-w-0 flex-1 bg-transparent text-[11px] text-white placeholder:text-slate-400 focus:outline-none"
+                  />
+                  {panelFilterQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPanelFilterQuery("")}
+                      aria-label="Clear list filter"
+                      className="text-slate-400 hover:text-white"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Single-Row Horizontally Scrollable Category Filter Pills with Live Counts */}
+                <div className="mb-3 flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {visibleCategoryPills.map((cat) => {
+                    const active = categoryFilter === cat.id;
+                    const count = categoryCounts[cat.id] ?? 0;
+                    const dimmed = count === 0 && !active;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setCategoryFilter(cat.id)}
+                        style={active ? ACTIVE_PILL : undefined}
+                        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
+                          active
+                            ? "text-sky-100"
+                            : dimmed
+                              ? "border-white/[0.06] bg-white/[0.02] text-slate-500 opacity-45 hover:opacity-80"
+                              : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08] hover:text-white"
+                        }`}
+                      >
+                        <span>{cat.label}</span>
+                        <span
+                          className={`text-[8.5px] ${
+                            active ? "text-sky-300" : "text-slate-500"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Scrollable Object List */}
+                <div className="sidebar-scroll flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+                  {displayedObjects.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center px-3 py-8 text-center">
+                      <Sparkles size={18} className="mb-2 text-slate-500" />
+                      <p className="text-xs font-medium text-slate-300">
+                        {panelViewMode === "sector" && categoryFilter === "all" && !panelFilterQuery
+                          ? `No active orbiters or moons around ${focusBodyName}`
+                          : `No matching ${categoryFilter === "all" ? "" : `${categoryFilter} `}objects found.`}
+                      </p>
+                      {panelViewMode === "sector" && (
+                        <button
+                          type="button"
+                          onClick={handleOpenGlobalList}
+                          className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/25"
+                        >
+                          <ArrowLeft size={12} />
+                          <span>Back to Solar System</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    displayedObjects.slice(0, 120).map((obj) => {
+                      const childCount = BODY_BY_ID.has(obj.id)
+                        ? orbitCountByBody.get(obj.id) || 0
+                        : 0;
+                      const orbitBadge = formatOrbitCountBadge(childCount);
+                      return (
+                        <div
+                          key={obj.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 transition-colors hover:border-white/15 hover:bg-white/[0.06]"
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <span
+                              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${getCategoryDotColor(obj.category, obj.isDwarf)}`}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleInspectOnly(obj.id)}
+                                  className="min-w-0 truncate text-left text-xs font-semibold text-white transition-colors hover:text-sky-200"
+                                >
+                                  {obj.name}
+                                </button>
+                                {orbitBadge && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDrillIntoSector(obj.id)}
+                                    title={`View ${orbitBadge} around ${obj.name}`}
+                                    className="shrink-0 rounded-full border border-sky-400/25 bg-sky-500/10 px-1.5 py-0.2 font-mono text-[8.5px] font-medium text-sky-200 transition-colors hover:border-sky-300/55 hover:bg-sky-400/25"
+                                  >
+                                    {orbitBadge}
+                                  </button>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleInspectOnly(obj.id)}
+                                className="block w-full truncate text-left text-[10px] text-slate-400"
+                              >
+                                {panelViewMode === "global"
+                                  ? `${obj.orbitingBody} · ${obj.type}`
+                                  : `${obj.type} · ${obj.altitudeLabel}`}
+                              </button>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleFlyTo(obj.id)}
+                            title={`Fly to ${obj.name}`}
+                            className="shrink-0 rounded-lg border border-white/10 bg-white/[0.05] px-2 py-1 font-mono text-[9px] font-semibold tracking-wider text-sky-200 transition-colors hover:border-sky-400/40 hover:bg-sky-500/20"
+                          >
+                            FLY
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {displayedObjects.length > 120 && (
+                    <p className="py-1.5 text-center text-[10px] text-slate-400">
+                      Showing 120 of {displayedObjects.length} objects — use filter to narrow down.
+                    </p>
+                  )}
+                </div>
+
+                {/* Subtle status strip */}
+                <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.07] pt-2 text-[10px] text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <Radio size={11} className="text-emerald-400" />
+                    {earthCatalog.loading ? "Syncing CelesTrak..." : "SGP4 · JPL CAD"}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Compass size={11} />
+                    Click Any Object
+                  </span>
+                </div>
+              </div>
+            </aside>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default SpaceOrbitalPage;

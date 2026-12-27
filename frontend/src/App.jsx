@@ -1,5 +1,4 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { Rocket } from "lucide-react";
 import AppShell from "./layouts/AppShell";
 import HomePage from "./pages/HomePage";
 import ModernPage from "./pages/ModernPage";
@@ -7,9 +6,9 @@ import AncientPage from "./pages/AncientPage";
 import PrehistoricPage from "./pages/PrehistoricPage";
 import HazardsPage from "./pages/HazardsPage";
 import AtmospherePage from "./pages/AtmospherePage";
-import SpacePage from "./pages/SpacePage";
+import SpaceOrbitalPage from "./pages/SpaceOrbitalPage";
+import OuterSpacePage from "./pages/OuterSpacePage";
 import LiveSkyPage from "./pages/LiveSkyPage";
-import ModulePlaceholderPage from "./pages/ModulePlaceholderPage";
 
 function App() {
   return (
@@ -59,32 +58,14 @@ function App() {
             element={<AtmospherePage key="precipitation" type="precipitation" />}
           />
 
-          {/* Space & Orbital */}
+          {/* Space & Orbital (Solar System + Outer Space) + Live Sky */}
+          <Route path="/space" element={<SpaceOrbitalPage />} />
+          <Route path="/space/outer-space" element={<OuterSpacePage />} />
           <Route path="/space/live-sky" element={<LiveSkyPage />} />
-          <Route
-            path="/space/tracks"
-            element={<SpacePage key="tracks" mode="iss" />}
-          />
-          <Route
-            path="/space/missions"
-            element={
-              <ModulePlaceholderPage
-                category="Space & Orbital"
-                title="Missions"
-                description="Learn about NASA and ISRO Earth-observing missions and instruments."
-                dataSource="NASA & ISRO Mission Datasets"
-                icon={Rocket}
-              />
-            }
-          />
-          <Route
-            path="/space/weather"
-            element={<SpacePage key="weather" mode="asteroids" />}
-          />
-          <Route
-            path="/space/asteroids"
-            element={<SpacePage key="asteroids" mode="asteroids" />}
-          />
+          <Route path="/space/tracks" element={<Navigate to="/space" replace />} />
+          <Route path="/space/missions" element={<Navigate to="/space" replace />} />
+          <Route path="/space/weather" element={<Navigate to="/space" replace />} />
+          <Route path="/space/asteroids" element={<Navigate to="/space" replace />} />
 
           {/* Compatibility redirects & fallback */}
           <Route path="/modern" element={<Navigate to="/explorer/modern" replace />} />

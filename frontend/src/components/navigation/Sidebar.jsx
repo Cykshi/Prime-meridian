@@ -13,10 +13,8 @@ import {
   Orbit,
   PanelLeftClose,
   PanelLeftOpen,
-  Radar,
-  Rocket,
   ShieldAlert,
-  Sun,
+  Sparkles,
   Sunrise,
   Thermometer,
   Trees,
@@ -64,9 +62,8 @@ const NAV_SECTIONS = [
     basePath: "/space",
     icon: Orbit,
     items: [
-      { to: "/space/tracks", label: "Satellite Tracks", icon: Radar },
-      { to: "/space/missions", label: "Missions", icon: Rocket },
-      { to: "/space/weather", label: "Space Weather", icon: Sun },
+      { to: "/space", label: "Solar System", icon: Orbit, end: true },
+      { to: "/space/outer-space", label: "Outer Space", icon: Sparkles },
     ],
   },
 ];
@@ -89,8 +86,13 @@ function isLiveSkyPath(pathname) {
   return pathname.startsWith("/space/live-sky") || pathname.startsWith("/live-sky");
 }
 
+function isSpaceOrbitalPath(pathname) {
+  return pathname.startsWith("/space") && !isLiveSkyPath(pathname);
+}
+
 function getSectionIdForPath(pathname) {
   if (isLiveSkyPath(pathname)) return null;
+  if (isSpaceOrbitalPath(pathname)) return "space";
   const match = NAV_SECTIONS.find((section) =>
     pathname.startsWith(section.basePath)
   );
@@ -103,6 +105,7 @@ function SidebarSubLink({ item, onNavigate }) {
   return (
     <NavLink
       to={item.to}
+      end={Boolean(item.end)}
       onClick={onNavigate}
       style={({ isActive }) => (isActive ? ACTIVE_PILL_STYLE : undefined)}
       className={({ isActive }) =>
@@ -231,6 +234,7 @@ function Sidebar({ isOpen, onToggle, onClose }) {
   };
 
   const liveSkyActive = isLiveSkyPath(pathname);
+  const spaceOrbitalActive = isSpaceOrbitalPath(pathname);
 
   return (
     <>
@@ -323,10 +327,14 @@ function Sidebar({ isOpen, onToggle, onClose }) {
             )}
           </NavLink>
 
-          {/* Expandable Navigation Sections */}
+          {/* Expandable Navigation Sections (Earth Explorer, Live Hazards, Atmosphere & Climate, Space & Orbital) */}
           {NAV_SECTIONS.map((section) => {
             const isSectionActive =
-              pathname.startsWith(section.basePath) && !liveSkyActive;
+              section.id === "space"
+                ? spaceOrbitalActive
+                : pathname.startsWith(section.basePath) &&
+                  !liveSkyActive &&
+                  !spaceOrbitalActive;
             const isExpanded = openSectionId === section.id;
             return (
               <SidebarSection

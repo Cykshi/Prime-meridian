@@ -36,9 +36,19 @@ async function listTles(req, res, next) {
   }
 }
 
+async function listEarthCatalog(req, res, next) {
+  try {
+    const result = await spaceService.getEarthOrbitalCatalog();
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   getIss,
   getIssOrbit,
   listAsteroids,
   listTles,
+  listEarthCatalog,
 };

@@ -14,6 +14,21 @@ const ISS_TTL_MS = 10 * 1000; // 10 seconds
 const ISS_ORBIT_TTL_MS = 60 * 1000; // 60 seconds
 const ASTEROIDS_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const TLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const EARTH_CATALOG_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (respects CelesTrak GP rate policy)
+
+const EARTH_CATALOG_GROUPS = [
+  { group: "stations", category: "stations", agency: "International / CNSA", limit: 25 },
+  { group: "visual", category: "satellites", agency: "Global / Science", limit: 45 },
+  { group: "science", category: "satellites", agency: "NASA / ESA / JAXA", limit: 35 },
+  { group: "gps-ops", category: "satellites", agency: "US Space Force (GPS)", limit: 32 },
+  { group: "weather", category: "satellites", agency: "NOAA / EUMETSAT / JMA", limit: 30 },
+  { group: "geo", category: "satellites", agency: "GEO Belt Operators", limit: 55 },
+  { group: "starlink", category: "satellites", agency: "SpaceX Starlink", limit: 300 },
+  { group: "cosmos-1408-debris", category: "debris", agency: "Cosmos-1408 ASAT Debris", limit: 55 },
+  { group: "fengyun-1c-debris", category: "debris", agency: "Fengyun-1C Debris", limit: 55 },
+  { group: "cosmos-2251-debris", category: "debris", agency: "Cosmos-2251 Collision Debris", limit: 50 },
+  { group: "iridium-33-debris", category: "debris", agency: "Iridium-33 Collision Debris", limit: 50 },
+];
 
 async function getIssPosition() {
   const cacheKey = "space:iss:now";
@@ -243,9 +258,101 @@ async function getTrackedTles() {
   }
 }
 
+function parseAllTleBlocks(rawText) {
+  const lines = String(rawText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const out = [];
+  for (let i = 0; i + 2 < lines.length; i += 1) {
+    if (lines[i + 1].startsWith("1 ") && lines[i + 2].startsWith("2 ")) {
+      const catnr = lines[i + 1].slice(2, 7).trim();
+      out.push({
+        catnr,
+        name: lines[i].replace(/\s+/g, " ").trim(),
+        line1: lines[i + 1],
+        line2: lines[i + 2],
+      });
+      i += 2;
+    }
+  }
+  return out;
+}
+
+function sampleEvenly(list, limit) {
+  if (!Array.isArray(list) || list.length <= limit) return list || [];
+  const step = list.length / limit;
+  const out = [];
+  for (let i = 0; i < limit; i += 1) {
+    out.push(list[Math.floor(i * step)]);
+  }
+  return out;
+}
+
+async function getEarthOrbitalCatalog() {
+  const cacheKey = "space:earth-catalog:gp:v1";
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return { ...cached, cached: true };
+  }
+
+  const results = await Promise.allSettled(
+    EARTH_CATALOG_GROUPS.map(async (spec) => {
+      const url = `https://celestrak.org/NORAD/elements/gp.php?GROUP=${encodeURIComponent(
+        spec.group
+      )}&FORMAT=tle`;
+      const { data } = await httpClient.get(url, {
+        responseType: "text",
+        timeout: 12000,
+      });
+      const parsed = parseAllTleBlocks(data);
+      const sampled = sampleEvenly(parsed, spec.limit);
+      return sampled.map((sat) => ({
+        ...sat,
+        group: spec.group,
+        category: spec.category,
+        agency: spec.agency,
+      }));
+    })
+  );
+
+  const byCat = new Map();
+  let groupsLoaded = 0;
+  for (const res of results) {
+    if (res.status !== "fulfilled") continue;
+    if (res.value.length > 0) groupsLoaded += 1;
+    for (const sat of res.value) {
+      // Keep higher-priority earlier group classification (e.g., stations before visual/starlink)
+      if (!byCat.has(sat.catnr)) {
+        byCat.set(sat.catnr, sat);
+      }
+    }
+  }
+
+  const objects = Array.from(byCat.values());
+  if (objects.length === 0) {
+    throw createUpstreamError(
+      "CelesTrak GP Earth Catalog",
+      new Error("All CelesTrak GP group fetches failed or returned empty.")
+    );
+  }
+
+  const payload = {
+    count: objects.length,
+    groupsLoaded,
+    fetchedAt: new Date().toISOString(),
+    source: "CelesTrak GP TLE",
+    objects,
+  };
+
+  cache.set(cacheKey, payload, EARTH_CATALOG_TTL_MS);
+  return { ...payload, cached: false };
+}
+
 module.exports = {
   getIssPosition,
   getIssOrbit,
   getNearEarthObjects,
   getTrackedTles,
+  getEarthOrbitalCatalog,
 };
