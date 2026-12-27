@@ -3,7 +3,7 @@ import {
   OUTER_SPACE_OBJECTS,
   formatLightYears,
 } from "./outerSpaceCatalog";
-import { computeKopparapuHabitableZone } from "./physicsConstants";
+import { computeKopparapuHabitableZone } from "../../physics/physicsConstants";
 
 let cachedCatalogPromise = null;
 

@@ -5,7 +5,7 @@ import {
   eciToEcf,
   ecfToLookAngles,
 } from "satellite.js";
-import { API_BASE_URL } from "../services/apiClient.js";
+import { API_BASE_URL } from "../../services/apiClient.js";
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;

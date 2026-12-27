@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { AU_KM, BODY_BY_ID, EARTH_RADIUS_KM, MISSION_BY_ID } from "./spaceCatalog.js";
+import { AU_KM, BODY_BY_ID, EARTH_RADIUS_KM, MISSION_BY_ID } from "../features/space/spaceCatalog.js";
 import {
   MU_KM3_S2,
   visVivaElliptical,

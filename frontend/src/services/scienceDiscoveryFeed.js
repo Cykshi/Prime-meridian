@@ -1,4 +1,4 @@
-import { API_BASE_URL } from "../services/apiClient.js";
+import { API_BASE_URL } from "./apiClient.js";
 
 const API_BASE = API_BASE_URL;
 

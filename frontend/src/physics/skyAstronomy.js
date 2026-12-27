@@ -1,5 +1,5 @@
 import * as Astronomy from "astronomy-engine";
-import { BRIGHT_STARS, CONSTELLATIONS } from "../data/starCatalog.js";
+import { BRIGHT_STARS, CONSTELLATIONS } from "../data/sky/starCatalog.js";
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;

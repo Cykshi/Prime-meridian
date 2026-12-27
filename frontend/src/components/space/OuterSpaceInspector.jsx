@@ -17,7 +17,7 @@ import {
   OUTER_SPACE_OBJECTS,
   formatEarthTimePerLocalHour,
   formatSchwarzschildRatio,
-} from "../utils/outerSpaceCatalog";
+} from "../../features/outerSpace/outerSpaceCatalog";
 import {
   AU_KM,
   C_KMH,
@@ -25,7 +25,7 @@ import {
   JULIAN_YEAR_HOURS as HOURS_PER_YEAR,
   JUPITER_TO_EARTH_RADIUS,
   SUN_TO_EARTH_RADIUS,
-} from "../utils/physicsConstants";
+} from "../../physics/physicsConstants";
 
 function getCategoryStyle(obj) {
   if (obj.kind === "pulsar") {

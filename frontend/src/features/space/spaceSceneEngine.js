@@ -26,7 +26,7 @@ import {
   isSpacecraftLaunchedAt,
   propagateEarthSatellitesInPlace,
 } from "./spaceCatalog.js";
-import { buildMissionReplayPlan } from "./missionTrajectoryEngine.js";
+import { buildMissionReplayPlan } from "../../physics/missionTrajectoryEngine.js";
 import {
   SPACE_TEXTURE_URLS,
   createAtmosphericRimMaterial,
@@ -48,7 +48,7 @@ import {
   createSpaceEnvironmentMap,
   createZodiacalGasVeil,
 } from "./planetShaders.js";
-import { createHabitableZoneRing } from "./outerSpaceShaders.js";
+import { createHabitableZoneRing } from "../outerSpace/outerSpaceShaders.js";
 import {
   createDebrisFragmentGeometry,
   createHeroSpacecraftModel,

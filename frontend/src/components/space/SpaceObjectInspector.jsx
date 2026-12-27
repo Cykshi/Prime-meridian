@@ -15,13 +15,13 @@ import {
   CELESTIAL_BODIES,
   LD_KM,
   getMeteorShowerActivity,
-} from "../utils/spaceCatalog";
+} from "../../features/space/spaceCatalog";
 import {
   CELESTIAL_DOSSIERS,
   COMET_DOSSIERS,
   MISSION_DOSSIERS,
   buildEarthObjectDossier,
-} from "../utils/spaceDossiers";
+} from "../../features/space/spaceDossiers";
 
 function getCategoryStyle(obj, dossier) {
   if (obj.subKind === "meteor-shower") {

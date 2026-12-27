@@ -40,15 +40,15 @@ import {
   getBlueWhiteFlashDataUrl,
   getPlasmaHeadDataUrl,
   getSimpleSmokePatchDataUrl,
-} from "../utils/chicxulubTextures";
-import { matchGeoJsonPolityToCiv } from "../data/ancientGeoJsonBorders";
+} from "../features/globe/chicxulubTextures";
+import { matchGeoJsonPolityToCiv } from "../data/ancient/ancientGeoJsonBorders";
 import {
   MODERN_BORDER_SNAPSHOTS,
   getModernBorderSnapshotByUrl,
   isIgnoredModernFeature,
   matchModernGeoJsonToNation,
-} from "../data/modernGeoJsonBorders";
-import { getNatGeoAtlasDataUrl } from "../utils/natGeoAtlasTexture";
+} from "../data/modern/modernGeoJsonBorders";
+import { getNatGeoAtlasDataUrl } from "../features/globe/natGeoAtlasTexture";
 
 const IDLE_SPIN_RATE = 0.01; // rad/sec — calm ambient drift when paused/idle
 const PLAY_SPIN_RATE = 0.065; // rad/sec — ~1.5 min per full revolution while PLAY is active

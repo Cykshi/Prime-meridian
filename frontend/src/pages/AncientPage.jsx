@@ -26,18 +26,18 @@ import {
   getAncientEraForYear,
   percentToYear,
   yearToPercent,
-} from "../data/ancientTimeline";
+} from "../data/ancient/ancientTimeline";
 import {
   ANCIENT_CIVILIZATIONS,
   getActiveCivilizationsForYear,
-} from "../data/ancientCivilizations";
-import { getBorderSnapshotForYear } from "../data/ancientGeoJsonBorders";
-import { getActiveTradeRoutesForYear } from "../data/ancientTradeRoutes";
+} from "../data/ancient/ancientCivilizations";
+import { getBorderSnapshotForYear } from "../data/ancient/ancientGeoJsonBorders";
+import { getActiveTradeRoutesForYear } from "../data/ancient/ancientTradeRoutes";
 import {
   getActiveCitiesForYear,
   getActiveMonumentsForYear,
-} from "../data/ancientCities";
-import { getActiveEventsForYear } from "../data/ancientEvents";
+} from "../data/ancient/ancientCities";
+import { getActiveEventsForYear } from "../data/ancient/ancientEvents";
 
 const DOC_FONT = {
   fontFamily: '"Orbitron", system-ui, -apple-system, sans-serif',

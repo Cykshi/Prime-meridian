@@ -5,7 +5,7 @@ import {
   computeSchwarzschildDilation,
   solveKeplerEquation,
   visVivaElliptical,
-} from "../utils/physicsConstants";
+} from "../../physics/physicsConstants";
 
 const BG_HEX = "#03060d";
 const MONO_FONT = '600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';

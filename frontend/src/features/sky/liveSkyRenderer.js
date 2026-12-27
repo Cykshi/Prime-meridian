@@ -3,7 +3,7 @@ import {
   PRECOMPUTED_CONSTELLATIONS,
   PRECOMPUTED_STARS,
   eqToHorizInto,
-} from "./skyAstronomy.js";
+} from "../../physics/skyAstronomy.js";
 
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;

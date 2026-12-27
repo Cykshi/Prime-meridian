@@ -15,21 +15,21 @@ import {
   Sigma,
   Sparkles,
 } from "lucide-react";
-import OverviewSpaceBackdrop from "../components/OverviewSpaceBackdrop";
-import PhysicsMicroVisual from "../components/PhysicsMicroVisuals";
+import OverviewSpaceBackdrop from "../components/overview/OverviewSpaceBackdrop";
+import PhysicsMicroVisual from "../components/overview/PhysicsMicroVisuals";
 import {
   CATEGORY_META,
   DISCOVERY_CATEGORIES,
   fetchScienceDiscoveries,
   formatRelativePublished,
-} from "../utils/scienceDiscoveryFeed";
+} from "../services/scienceDiscoveryFeed";
 import {
   AU_KM,
   EARTH_SMA_AU,
   MU_KM3_S2,
   dateToJulianDate,
   visVivaElliptical,
-} from "../utils/physicsConstants";
+} from "../physics/physicsConstants";
 
 function computeLiveObservatoryTelemetry(date) {
   const jd = dateToJulianDate(date);

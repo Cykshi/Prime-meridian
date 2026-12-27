@@ -33,7 +33,7 @@ import {
   getFossilSitesForMya,
   getPeriodForMya,
   getSpecimensForMya,
-} from "../data/prehistoricData";
+} from "../data/prehistoric/prehistoricData";
 import {
   getPaleoCoastlines,
   normalizeGPlatesTime,

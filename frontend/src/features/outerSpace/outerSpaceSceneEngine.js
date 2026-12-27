@@ -7,7 +7,7 @@ import {
   OUTER_SPACE_OBJECTS,
   OUTER_SPACE_TEXTURE_URLS,
 } from "./outerSpaceCatalog.js";
-import { computeSchwarzschildDilation } from "./physicsConstants.js";
+import { computeSchwarzschildDilation } from "../../physics/physicsConstants.js";
 import {
   createBlackHoleObject,
   createCircularStarPointTexture,

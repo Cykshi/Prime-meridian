@@ -33,17 +33,17 @@ import {
   formatEarthTimePerLocalHour,
   formatLightYears,
   formatSchwarzschildRatio,
-} from "../utils/outerSpaceCatalog";
+} from "../features/outerSpace/outerSpaceCatalog";
 import {
   loadNasaExoplanetCatalog,
   searchOuterCatalog,
-} from "../utils/nasaExoplanetCatalog";
+} from "../features/outerSpace/nasaExoplanetCatalog";
 import {
   OUTER_SPACE_ENGINE_REV,
   createOuterSpaceEngine,
-} from "../utils/outerSpaceSceneEngine";
-import { createSpaceAudioEngine } from "../utils/spaceAudioEngine";
-import OuterSpaceInspector from "../components/OuterSpaceInspector";
+} from "../features/outerSpace/outerSpaceSceneEngine";
+import { createSpaceAudioEngine } from "../features/space/spaceAudioEngine";
+import OuterSpaceInspector from "../components/space/OuterSpaceInspector";
 
 const GLASS_SURFACE = {
   background: "rgba(5, 8, 17, 0.88)",

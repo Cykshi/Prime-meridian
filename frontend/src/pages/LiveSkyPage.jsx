@@ -25,15 +25,15 @@ import {
   computeRiseSetInfo,
   describeWmoWeather,
   eqToHorizInto,
-} from "../utils/skyAstronomy";
+} from "../physics/skyAstronomy";
 import {
   computeIssPassStatus,
   computeLocalAuroraProfile,
   fetchNoaaSpaceWeather,
   fetchTrackedSatellites,
   propagateTrackedSatellites,
-} from "../utils/liveSkyData";
-import { renderLiveSkyFrame } from "../utils/liveSkyRenderer";
+} from "../features/sky/liveSkyData";
+import { renderLiveSkyFrame } from "../features/sky/liveSkyRenderer";
 
 const DOC_FONT = {
   fontFamily: '"Orbitron", system-ui, -apple-system, sans-serif',

@@ -46,18 +46,18 @@ import {
   formatTravelSpeed,
   getMeteorShowerActivity,
   isSpacecraftLaunchedAt,
-} from "../utils/spaceCatalog";
+} from "../features/space/spaceCatalog";
 import {
   formatRadialDistance,
   formatReplayTargetDist,
   formatTimeScale,
-} from "../utils/missionTrajectoryEngine";
+} from "../physics/missionTrajectoryEngine";
 import {
   SPACE_SCENE_ENGINE_REV,
   createSpaceSceneEngine,
-} from "../utils/spaceSceneEngine";
-import { createSpaceAudioEngine } from "../utils/spaceAudioEngine";
-import SpaceObjectInspector from "../components/SpaceObjectInspector";
+} from "../features/space/spaceSceneEngine";
+import { createSpaceAudioEngine } from "../features/space/spaceAudioEngine";
+import SpaceObjectInspector from "../components/space/SpaceObjectInspector";
 
 const GLASS_SURFACE = {
   background: "rgba(5, 8, 17, 0.88)",

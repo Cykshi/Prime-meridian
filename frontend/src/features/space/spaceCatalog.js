@@ -1,6 +1,6 @@
 import * as Astronomy from "astronomy-engine";
 import { propagate, twoline2satrec } from "satellite.js";
-import { API_BASE_URL } from "../services/apiClient.js";
+import { API_BASE_URL } from "../../services/apiClient.js";
 import {
   AU_KM,
   C_KMS as LIGHT_SPEED_KMS,
@@ -10,7 +10,7 @@ import {
   MU_KM3_S2,
   solveKeplerEquation,
   visVivaElliptical,
-} from "./physicsConstants.js";
+} from "../../physics/physicsConstants.js";
 
 export { AU_KM, LD_KM, LIGHT_SPEED_KMS, EARTH_RADIUS_KM, MOON_RADIUS_KM };
 

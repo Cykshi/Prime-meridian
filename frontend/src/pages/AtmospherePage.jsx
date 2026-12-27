@@ -25,8 +25,8 @@ import {
   searchGlobalCities,
 } from "../services/atmosphereService";
 import { formatCoordinates } from "../utils/coordinates";
-import { generateHeatmapDataUrl } from "../utils/globeHeatmap";
-import { startWindParticlesOverlay } from "../utils/windOverlay";
+import { generateHeatmapDataUrl } from "../features/globe/globeHeatmap";
+import { startWindParticlesOverlay } from "../features/globe/windOverlay";
 
 const DEFAULT_GLOBE_VIEW = {
   lat: 20.59,

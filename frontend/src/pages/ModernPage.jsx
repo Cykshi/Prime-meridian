@@ -29,17 +29,17 @@ import {
   getModernEraForYear,
   modernPercentToYear,
   modernYearToPercent,
-} from "../data/modernTimeline";
+} from "../data/modern/modernTimeline";
 import {
   MODERN_CIVILIZATIONS,
   getActiveModernCivilizationsForYear,
-} from "../data/modernCivilizations";
-import { getModernBorderSnapshotForYear } from "../data/modernGeoJsonBorders";
-import { getActiveModernRoutesForYear } from "../data/modernRoutes";
+} from "../data/modern/modernCivilizations";
+import { getModernBorderSnapshotForYear } from "../data/modern/modernGeoJsonBorders";
+import { getActiveModernRoutesForYear } from "../data/modern/modernRoutes";
 import {
   MODERN_EVENTS,
   getActiveModernEventsForYear,
-} from "../data/modernEvents";
+} from "../data/modern/modernEvents";
 
 const DOC_FONT = {
   fontFamily: '"Orbitron", system-ui, -apple-system, sans-serif',
