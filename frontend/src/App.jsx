@@ -1,20 +1,14 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import {
-  CloudRain,
-  Radar,
-  Rocket,
-  Sun,
-  Thermometer,
-  ThermometerSun,
-  Wind,
-} from "lucide-react";
 import AppShell from "./layouts/AppShell";
 import HomePage from "./pages/HomePage";
-import ModernEarthPage from "./pages/ModernEarthPage";
-import AncientEarthPage from "./pages/AncientEarthPage";
-import PrehistoricEarthPage from "./pages/PrehistoricEarthPage";
+import ModernPage from "./pages/ModernPage";
+import AncientPage from "./pages/AncientPage";
+import PrehistoricPage from "./pages/PrehistoricPage";
 import HazardsPage from "./pages/HazardsPage";
-import ModulePlaceholderPage from "./pages/ModulePlaceholderPage";
+import AtmospherePage from "./pages/AtmospherePage";
+import SpaceOrbitalPage from "./pages/SpaceOrbitalPage";
+import OuterSpacePage from "./pages/OuterSpacePage";
+import LiveSkyPage from "./pages/LiveSkyPage";
 
 function App() {
   return (
@@ -24,9 +18,9 @@ function App() {
           <Route path="/" element={<HomePage />} />
 
           {/* Earth Explorer */}
-          <Route path="/explorer/modern" element={<ModernEarthPage />} />
-          <Route path="/explorer/ancient" element={<AncientEarthPage />} />
-          <Route path="/explorer/prehistoric" element={<PrehistoricEarthPage />} />
+          <Route path="/explorer/modern" element={<ModernPage />} />
+          <Route path="/explorer/ancient" element={<AncientPage />} />
+          <Route path="/explorer/prehistoric" element={<PrehistoricPage />} />
 
           {/* Live Hazards */}
           <Route
@@ -48,96 +42,38 @@ function App() {
 
           {/* Atmosphere & Climate */}
           <Route
+            path="/atmosphere/air-quality"
+            element={<AtmospherePage key="air-quality" type="air-quality" />}
+          />
+          <Route
             path="/atmosphere/aqi"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Air Quality"
-                description="Inspect regional air quality index (AQI) and atmospheric particulates."
-                dataSource="WAQI & NASA GIBS Aerosol Optical Depth"
-                icon={Wind}
-              />
-            }
+            element={<Navigate to="/atmosphere/air-quality" replace />}
           />
           <Route
             path="/atmosphere/weather"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Weather & Temp"
-                description="Analyze surface temperatures, wind fields, and local weather trends."
-                dataSource="Open-Meteo & NASA POWER"
-                icon={Thermometer}
-              />
-            }
+            element={<AtmospherePage key="weather" type="weather" />}
           />
           <Route
             path="/atmosphere/precipitation"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Precipitation"
-                description="Visualize global rainfall rates, monsoon patterns, and moisture anomalies."
-                dataSource="NASA GPM IMERG & Open-Meteo"
-                icon={CloudRain}
-              />
-            }
-          />
-          <Route
-            path="/atmosphere/heatmap"
-            element={
-              <ModulePlaceholderPage
-                category="Atmosphere & Climate"
-                title="Heat Map"
-                description="Visualize global surface thermal anomalies, land surface temperatures, and heat zones."
-                dataSource="NASA GIBS Land Surface Temperature & Open-Meteo"
-                icon={ThermometerSun}
-              />
-            }
+            element={<AtmospherePage key="precipitation" type="precipitation" />}
           />
 
-          {/* Space & Orbital */}
-          <Route
-            path="/space/tracks"
-            element={
-              <ModulePlaceholderPage
-                category="Space & Orbital"
-                title="Satellite Tracks"
-                description="Follow live orbital ground tracks for Earth observation satellites."
-                dataSource="CelesTrak TLE & ISRO/NASA Earth Observation Catalog"
-                icon={Radar}
-              />
-            }
-          />
-          <Route
-            path="/space/missions"
-            element={
-              <ModulePlaceholderPage
-                category="Space & Orbital"
-                title="Missions"
-                description="Learn about NASA and ISRO Earth-observing missions and instruments."
-                dataSource="NASA & ISRO Mission Datasets"
-                icon={Rocket}
-              />
-            }
-          />
-          <Route
-            path="/space/weather"
-            element={
-              <ModulePlaceholderPage
-                category="Space & Orbital"
-                title="Space Weather"
-                description="Monitor solar flares, geomagnetic storms, and auroral activity."
-                dataSource="NASA DONKI & NOAA SWPC"
-                icon={Sun}
-              />
-            }
-          />
+          {/* Space & Orbital (Solar System + Outer Space) + Live Sky */}
+          <Route path="/space" element={<SpaceOrbitalPage />} />
+          <Route path="/solar-system" element={<SpaceOrbitalPage />} />
+          <Route path="/space/outer-space" element={<OuterSpacePage />} />
+          <Route path="/outer-space" element={<OuterSpacePage />} />
+          <Route path="/space/live-sky" element={<LiveSkyPage />} />
+          <Route path="/space/tracks" element={<Navigate to="/space" replace />} />
+          <Route path="/space/missions" element={<Navigate to="/space" replace />} />
+          <Route path="/space/weather" element={<Navigate to="/space" replace />} />
+          <Route path="/space/asteroids" element={<Navigate to="/space" replace />} />
 
           {/* Compatibility redirects & fallback */}
           <Route path="/modern" element={<Navigate to="/explorer/modern" replace />} />
           <Route path="/ancient" element={<Navigate to="/explorer/ancient" replace />} />
           <Route path="/prehistoric" element={<Navigate to="/explorer/prehistoric" replace />} />
+          <Route path="/live-sky" element={<Navigate to="/space/live-sky" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

@@ -1,14 +1,38 @@
 const cors = require("cors");
 const env = require("./env");
 
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (env.corsOrigins.includes(origin)) return true;
+
+  // Allow localhost origins during local & `vercel dev` development
+  if (!env.isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    return true;
+  }
+
+  // Allow Vercel production & preview deployment origins when running on Vercel
+  if (process.env.VERCEL) {
+    const vercelHosts = [
+      process.env.VERCEL_URL,
+      process.env.VERCEL_BRANCH_URL,
+      process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    ].filter(Boolean);
+    try {
+      const { hostname } = new URL(origin);
+      if (vercelHosts.includes(hostname) || hostname.endsWith(".vercel.app")) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 const corsOptions = {
   origin(origin, callback) {
-    // Allow non-browser clients (e.g., health checks, curl, server-to-server)
-    if (!origin) {
-      return callback(null, true);
-    }
-
-    if (env.corsOrigins.includes(origin)) {
+    if (isAllowedOrigin(origin)) {
       return callback(null, true);
     }
 

@@ -10,6 +10,9 @@ export default defineConfig({
   define: {
     CESIUM_BASE_URL: JSON.stringify(`/${cesiumBaseUrl}`),
   },
+  worker: {
+    format: "es",
+  },
   plugins: [
     react(),
     tailwindcss(),

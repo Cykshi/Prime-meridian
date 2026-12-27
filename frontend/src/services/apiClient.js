@@ -1,6 +1,20 @@
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api/v1"
-).replace(/\/+$/, "");
+function resolveDefaultApiBaseUrl() {
+  if (import.meta.env?.VITE_API_BASE_URL) {
+    return import.meta.env.VITE_API_BASE_URL;
+  }
+  // Standalone Vite dev (`npm run dev:frontend` on :5173) hits Express directly on :5000;
+  // Vercel production & `vercel dev` route `/api/*` to the backend service on the same origin.
+  if (
+    import.meta.env?.DEV &&
+    typeof window !== "undefined" &&
+    window.location.port === "5173"
+  ) {
+    return "http://localhost:5000/api/v1";
+  }
+  return "/api/v1";
+}
+
+const API_BASE_URL = resolveDefaultApiBaseUrl().replace(/\/+$/, "");
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
