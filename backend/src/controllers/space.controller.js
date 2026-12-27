@@ -45,10 +45,20 @@ async function listEarthCatalog(req, res, next) {
   }
 }
 
+async function listDiscoveries(req, res, next) {
+  try {
+    const result = await spaceService.getScienceDiscoveries();
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   getIss,
   getIssOrbit,
   listAsteroids,
   listTles,
   listEarthCatalog,
+  listDiscoveries,
 };

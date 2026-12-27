@@ -1571,7 +1571,15 @@ export function useCesiumViewer(
         shouldAnimate: false,
         shadows: false,
         terrainShadows: ShadowMode.DISABLED,
-        msaaSamples: 2,
+        msaaSamples: 1,
+        contextOptions: {
+          webgl: {
+            alpha: false,
+            antialias: true,
+            powerPreference: "high-performance",
+            failIfMajorPerformanceCaveat: false,
+          },
+        },
       };
 
       if (!hasIonToken) {
@@ -1586,6 +1594,38 @@ export function useCesiumViewer(
 
       viewer = new Viewer(container, viewerOptions);
       viewerRef.current = viewer;
+
+      // Capture real Cesium renderError diagnostics (instead of opaque "[object Object]") & handle WebGL context loss cleanly
+      const handleRenderError = (_scene, renderErr) => {
+        let details;
+        try {
+          details =
+            renderErr instanceof Error
+              ? `${renderErr.name}: ${renderErr.message}\n${renderErr.stack || ""}`
+              : JSON.stringify(renderErr, Object.getOwnPropertyNames(renderErr || {}));
+        } catch {
+          details = String(renderErr);
+        }
+        console.error("Cesium renderError:", renderErr, details);
+      };
+      viewer.scene.renderError.addEventListener(handleRenderError);
+
+      const canvasEl = viewer.canvas;
+      const handleContextLost = (event) => {
+        event.preventDefault();
+        console.error("Cesium WebGL context lost:", event);
+        if (!cancelled) {
+          setError("3D globe WebGL context was lost. Restoring...");
+        }
+      };
+      const handleContextRestored = () => {
+        console.info("Cesium WebGL context restored.");
+        if (!cancelled) {
+          setError(null);
+        }
+      };
+      canvasEl.addEventListener("webglcontextlost", handleContextLost, false);
+      canvasEl.addEventListener("webglcontextrestored", handleContextRestored, false);
       // Cap HiDPI fill-rate & disable unused heavy WebGL passes for steady 60fps
       viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
       viewer.scene.globe.maximumScreenSpaceError = 2.5;
@@ -1958,6 +1998,10 @@ export function useCesiumViewer(
         window.removeEventListener("keydown", handleKeyDown);
         window.removeEventListener("pointerup", markDragEnd);
         window.removeEventListener("pointercancel", markDragEnd);
+        if (canvasEl) {
+          canvasEl.removeEventListener("webglcontextlost", handleContextLost);
+          canvasEl.removeEventListener("webglcontextrestored", handleContextRestored);
+        }
         if (resizeObserver) {
           resizeObserver.disconnect();
         }
@@ -1965,7 +2009,19 @@ export function useCesiumViewer(
           handler.destroy();
         }
         if (viewer && !viewer.isDestroyed()) {
+          try {
+            viewer.scene.renderError.removeEventListener(handleRenderError);
+          } catch {
+            // ignore if scene already torn down
+          }
+          const gl = viewer.scene?.context?._gl || null;
           viewer.destroy();
+          // Immediately release WebGL context slot so navigating between Cesium & Three.js never exhausts browser WebGL contexts
+          try {
+            gl?.getExtension("WEBGL_lose_context")?.loseContext();
+          } catch {
+            // ignore if context already lost
+          }
         }
         viewerRef.current = null;
         markerMap.clear();

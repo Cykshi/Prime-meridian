@@ -1,23 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  CircleDot,
+  Clock,
   Cloud,
   Compass,
   Crosshair,
   Gauge,
   Globe2,
+  Leaf,
   Minus,
   Navigation,
   Network,
-  Orbit,
   Plus,
   Search,
   Sparkles,
   Star,
+  Tag,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -26,12 +30,19 @@ import {
   OUTER_QUICK_JUMP_IDS,
   OUTER_SPACE_OBJECTS,
   formatCosmicSpeed,
+  formatEarthTimePerLocalHour,
   formatLightYears,
+  formatSchwarzschildRatio,
 } from "../utils/outerSpaceCatalog";
+import {
+  loadNasaExoplanetCatalog,
+  searchOuterCatalog,
+} from "../utils/nasaExoplanetCatalog";
 import {
   OUTER_SPACE_ENGINE_REV,
   createOuterSpaceEngine,
 } from "../utils/outerSpaceSceneEngine";
+import { createSpaceAudioEngine } from "../utils/spaceAudioEngine";
 import OuterSpaceInspector from "../components/OuterSpaceInspector";
 
 const GLASS_SURFACE = {
@@ -56,6 +67,12 @@ const ACTIVE_PILL = {
   boxShadow: "inset 0 0 12px rgba(56, 189, 248, 0.08)",
 };
 
+const ACTIVE_HZ_PILL = {
+  background: "rgba(16, 185, 129, 0.16)",
+  borderColor: "rgba(52, 211, 153, 0.45)",
+  boxShadow: "inset 0 0 12px rgba(16, 185, 129, 0.12)",
+};
+
 const SEARCH_DROPDOWN_SURFACE = {
   background: "rgba(8, 12, 22, 0.92)",
   backdropFilter: "blur(24px) saturate(150%)",
@@ -72,9 +89,9 @@ const SPEED_OPTIONS = [
 
 const LAYER_TOGGLES = [
   { id: "stars", label: "Stars", Icon: Star },
+  { id: "labels", label: "Labels", Icon: Tag },
+  { id: "habitableZone", label: "Green Belt", Icon: Leaf, isHz: true },
   { id: "nebulae", label: "Nebulae", Icon: Cloud },
-  { id: "blackHoles", label: "Black Holes", Icon: CircleDot },
-  { id: "galaxies", label: "Galaxies", Icon: Orbit },
   { id: "cosmicWeb", label: "Cosmic Web", Icon: Network },
 ];
 
@@ -90,12 +107,15 @@ const QUICK_JUMP_LABELS = {
   "ton-618": "TON 618",
 };
 
-function getDotColor(category) {
-  switch (category) {
+const PAGE_SIZE = 60;
+
+function getDotColor(obj) {
+  if (obj?.inHabitableZone || obj?.hasHabitableZonePlanet) return "bg-emerald-400";
+  switch (obj?.category) {
     case "stars":
       return "bg-sky-200";
     case "exoplanets":
-      return "bg-emerald-300";
+      return "bg-cyan-300";
     case "nebulae":
       return "bg-pink-300";
     case "black-holes":
@@ -114,14 +134,20 @@ function formatEta(sec) {
 }
 
 function OuterSpacePage() {
+  const navigate = useNavigate();
   const mountRef = useRef(null);
   const engineRef = useRef(null);
   const searchBoxRef = useRef(null);
   const panelRef = useRef(null);
   const zoomHoldTimerRef = useRef(null);
   const zoomHeldRef = useRef(false);
+  const nasaCatalogRef = useRef(null);
+  const audioRef = useRef(null);
 
-  const [panelViewMode, setPanelViewMode] = useState("global"); // 'global' Outer Space master list | 'sector'
+  const [nasaCatalog, setNasaCatalog] = useState(null);
+  const [bhTelemetry, setBhTelemetry] = useState(null);
+  const [isMuted, setIsMuted] = useState(true);
+  const [panelViewMode, setPanelViewMode] = useState("global"); // 'global' master list | 'sector'
   const [sectorId, setSectorId] = useState("milky-way");
   const [parkedTargetId, setParkedTargetId] = useState("milky-way");
   const [selectedId, setSelectedId] = useState(null);
@@ -142,9 +168,9 @@ function OuterSpacePage() {
 
   const [layers, setLayers] = useState({
     stars: true,
+    labels: false,
+    habitableZone: true,
     nebulae: true,
-    blackHoles: true,
-    galaxies: true,
     cosmicWeb: true,
   });
 
@@ -153,16 +179,54 @@ function OuterSpacePage() {
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [panelFilterQuery, setPanelFilterQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
 
-  // Precompute child counts for drillable systems/sectors (Milky Way, TRAPPIST-1, Proxima, Sirius, etc.)
-  const childCountById = useMemo(() => {
-    const map = new Map();
-    for (const item of OUTER_SPACE_OBJECTS) {
-      if (item.parentId) {
-        map.set(item.parentId, (map.get(item.parentId) || 0) + 1);
+  // Unified O(1) lookup helpers spanning flagship objects + all 4,877 NASA stars & 6,488 exoplanets
+  const getObjectById = useCallback(
+    (id) => {
+      if (!id) return null;
+      return nasaCatalog?.itemById?.get(id) || OUTER_OBJECT_BY_ID.get(id) || null;
+    },
+    [nasaCatalog]
+  );
+
+  const getChildrenForId = useCallback(
+    (id) => {
+      if (!id) return [];
+      if (nasaCatalog?.childrenByParentId) {
+        return nasaCatalog.childrenByParentId.get(id) || [];
       }
-    }
-    return map;
+      return OUTER_SPACE_OBJECTS.filter((item) => item.parentId === id);
+    },
+    [nasaCatalog]
+  );
+
+  // Async load full NASA Exoplanet Archive JSON (~4,877 star systems, ~6,488 exoplanets)
+  useEffect(() => {
+    let active = true;
+    loadNasaExoplanetCatalog()
+      .then((catalog) => {
+        if (!active) return;
+        nasaCatalogRef.current = catalog;
+        setNasaCatalog(catalog);
+        engineRef.current?.setNasaCatalog(catalog);
+      })
+      .catch((err) => {
+        console.warn("NASA Exoplanet Archive failed to load; using flagship catalog:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Initialize procedural Web Audio engine (muted by default; zero AudioContext until user unmutes)
+  useEffect(() => {
+    const audio = createSpaceAudioEngine();
+    audioRef.current = audio;
+    return () => {
+      audio.dispose();
+      audioRef.current = null;
+    };
   }, []);
 
   // Mount 60fps Three.js Outer Space Engine
@@ -174,7 +238,10 @@ function OuterSpacePage() {
       onFlightUpdate: (status) => setFlightState(status),
       onSelectObject: (id) => {
         setSelectedId(id);
-        if ((childCountById.get(id) || 0) > 0) {
+        const kids =
+          nasaCatalogRef.current?.childrenByParentId?.get(id) ||
+          OUTER_SPACE_OBJECTS.filter((item) => item.parentId === id);
+        if (kids.length > 0) {
           setSectorId(id);
           setPanelViewMode("sector");
         }
@@ -182,9 +249,16 @@ function OuterSpacePage() {
       },
       onEmptyClick: () => setPanelCollapsed(true),
       onHoverChange: (id) => setHoveredId(id),
+      onBlackHoleTelemetry: (data) => {
+        setBhTelemetry(data.active ? data : null);
+        audioRef.current?.setBlackHoleProximity(data.active ? data.proximity : 0);
+      },
       onArrival: (arrivedId) => {
         setParkedTargetId(arrivedId);
-        if ((childCountById.get(arrivedId) || 0) > 0) {
+        const kids =
+          nasaCatalogRef.current?.childrenByParentId?.get(arrivedId) ||
+          OUTER_SPACE_OBJECTS.filter((item) => item.parentId === arrivedId);
+        if (kids.length > 0) {
           setSectorId(arrivedId);
         }
       },
@@ -192,6 +266,9 @@ function OuterSpacePage() {
 
     engineRef.current = engine;
     engine.setLayerVisibility(layers);
+    if (nasaCatalogRef.current) {
+      engine.setNasaCatalog(nasaCatalogRef.current);
+    }
 
     return () => {
       engine.dispose();
@@ -232,17 +309,19 @@ function OuterSpacePage() {
     (targetId, { openInspector = true } = {}) => {
       if (!targetId) return;
       engineRef.current?.flyTo(targetId);
-      const hasChildren = (childCountById.get(targetId) || 0) > 0;
-      if (hasChildren) {
+      const kids = getChildrenForId(targetId);
+      if (kids.length > 0) {
         setSectorId(targetId);
         setPanelViewMode("sector");
         setCategoryFilter("all");
         setPanelFilterQuery("");
+        setVisibleLimit(PAGE_SIZE);
       } else {
-        const parent = OUTER_OBJECT_BY_ID.get(targetId)?.parentId;
+        const parent = getObjectById(targetId)?.parentId;
         if (parent) {
           setSectorId(parent);
           setPanelViewMode("sector");
+          setVisibleLimit(PAGE_SIZE);
         }
       }
       setSelectedId(openInspector ? targetId : null);
@@ -251,21 +330,22 @@ function OuterSpacePage() {
       setGlobalQuery("");
       setIsPaused(false);
     },
-    [childCountById]
+    [getChildrenForId, getObjectById]
   );
 
   const handleInspectOnly = useCallback(
     (targetId) => {
       if (!targetId) return;
-      if ((childCountById.get(targetId) || 0) > 0) {
+      if (getChildrenForId(targetId).length > 0) {
         setSectorId(targetId);
         setPanelViewMode("sector");
         setCategoryFilter("all");
+        setVisibleLimit(PAGE_SIZE);
       }
       setSelectedId(targetId);
       setPanelCollapsed(false);
     },
-    [childCountById]
+    [getChildrenForId]
   );
 
   const handleDrillSector = useCallback((id) => {
@@ -274,27 +354,71 @@ function OuterSpacePage() {
     setSelectedId(null);
     setCategoryFilter("all");
     setPanelFilterQuery("");
+    setVisibleLimit(PAGE_SIZE);
     setPanelCollapsed(false);
   }, []);
 
-  const handleBackNavigation = useCallback(() => {
-    const cur = OUTER_OBJECT_BY_ID.get(sectorId);
-    if (cur?.parentId && OUTER_OBJECT_BY_ID.has(cur.parentId)) {
-      setSectorId(cur.parentId);
+  const handleViewSystem = useCallback(
+    (targetOrHostId) => {
+      if (!targetOrHostId) return;
+      const meta = getObjectById(targetOrHostId);
+      const hostId = meta?.kind === "exoplanet" ? meta.parentId : targetOrHostId;
+      if (!hostId) return;
+
+      engineRef.current?.viewStarSystem(hostId);
+      setSectorId(hostId);
       setPanelViewMode("sector");
-    } else {
-      setPanelViewMode("global");
-    }
+      setSelectedId(null); // Switch right-side panel directly to the star system's Sector list!
+      setCategoryFilter("all");
+      setPanelFilterQuery("");
+      setVisibleLimit(PAGE_SIZE);
+      setPanelCollapsed(false);
+      setGlobalSearchOpen(false);
+      setGlobalQuery("");
+      setIsPaused(false);
+    },
+    [getObjectById]
+  );
+
+  const handleOpenSolarSystem = useCallback(() => {
+    navigate("/space");
+  }, [navigate]);
+
+  const handleReturnToOuterSpace = useCallback(() => {
+    engineRef.current?.exitStarSystem();
+    setParkedTargetId("milky-way");
+    setPanelViewMode("global");
     setSelectedId(null);
     setCategoryFilter("all");
     setPanelFilterQuery("");
-  }, [sectorId]);
+    setVisibleLimit(PAGE_SIZE);
+  }, []);
+
+  const handleBackNavigation = useCallback(() => {
+    const cur = getObjectById(sectorId);
+    if (cur?.kind === "star" || !cur?.parentId || cur.parentId === "milky-way") {
+      // Leaving a star system restores macro Outer Space view & master catalog cleanly
+      handleReturnToOuterSpace();
+      return;
+    }
+    if (getObjectById(cur.parentId)) {
+      setSectorId(cur.parentId);
+      setPanelViewMode("sector");
+      setSelectedId(null);
+      setCategoryFilter("all");
+      setPanelFilterQuery("");
+      setVisibleLimit(PAGE_SIZE);
+    } else {
+      handleReturnToOuterSpace();
+    }
+  }, [getObjectById, handleReturnToOuterSpace, sectorId]);
 
   const handleZoomOverview = useCallback(() => {
     engineRef.current?.zoomToOverview();
     setParkedTargetId("milky-way");
     setPanelViewMode("global");
     setSelectedId(null);
+    setVisibleLimit(PAGE_SIZE);
     setIsPaused(false);
   }, []);
 
@@ -312,6 +436,14 @@ function OuterSpacePage() {
       const nextPaused = !prev;
       engineRef.current?.setTrackingPaused(nextPaused);
       return nextPaused;
+    });
+  }, []);
+
+  const handleToggleSound = useCallback(() => {
+    setIsMuted((prev) => {
+      const nextMuted = !prev;
+      audioRef.current?.setMuted(nextMuted);
+      return nextMuted;
     });
   }, []);
 
@@ -370,85 +502,128 @@ function OuterSpacePage() {
     };
   }, [stopContinuousZoom]);
 
-  // Strict ranked search: 0 exact -> 1 starts-with -> 2 word-boundary -> 3 substring -> 4 metadata
+  // Instant ranked universal search across ALL ~11,365+ galaxies, black holes, nebulae, NASA stars & exoplanets (capped to 30)
   const globalSearchMatches = useMemo(() => {
-    const q = globalQuery.trim().toLowerCase();
+    const q = globalQuery.trim();
     if (!q) return [];
-    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const wordRe = new RegExp(`\\b${escaped}`, "i");
-    const scored = [];
-
-    for (const obj of OUTER_SPACE_OBJECTS) {
-      const nameL = obj.name.toLowerCase();
-      const desL = (obj.designation || "").toLowerCase();
-      let tier = 99;
-      if (nameL === q || desL === q) tier = 0;
-      else if (nameL.startsWith(q)) tier = 1;
-      else if (wordRe.test(nameL) || wordRe.test(desL)) tier = 2;
-      else if (nameL.includes(q) || desL.includes(q)) tier = 3;
-      else if (
-        `${obj.type} ${obj.constellation} ${obj.hostSystem} ${obj.category}`
-          .toLowerCase()
-          .includes(q)
-      ) {
-        tier = 4;
-      }
-      if (tier < 99) {
-        scored.push({ obj, tier, len: nameL.length });
-      }
+    if (nasaCatalog?.searchIndex) {
+      return searchOuterCatalog(nasaCatalog.searchIndex, q, 30);
     }
-    scored.sort(
-      (a, b) => a.tier - b.tier || a.len - b.len || a.obj.name.localeCompare(b.obj.name)
-    );
-    return scored.slice(0, 12).map((s) => s.obj);
-  }, [globalQuery]);
+    const lower = q.toLowerCase();
+    return OUTER_SPACE_OBJECTS.filter((o) =>
+      `${o.name} ${o.designation} ${o.type}`.toLowerCase().includes(lower)
+    ).slice(0, 30);
+  }, [globalQuery, nasaCatalog]);
 
-  // Scoped base list ('global' all objects vs 'sector' children of sectorId)
+  // Scoped base list ('global' all ~11,365+ objects vs 'sector' host star + children for star systems)
   const scopedBaseObjects = useMemo(() => {
-    if (panelViewMode === "global") return OUTER_SPACE_OBJECTS;
-    return OUTER_SPACE_OBJECTS.filter((item) => item.parentId === sectorId);
-  }, [panelViewMode, sectorId]);
+    if (panelViewMode === "global") {
+      return nasaCatalog ? nasaCatalog.allItems : OUTER_SPACE_OBJECTS;
+    }
+    const kids = getChildrenForId(sectorId);
+    const host = getObjectById(sectorId);
+    if (host && host.kind === "star") {
+      return [host, ...kids];
+    }
+    return kids;
+  }, [getChildrenForId, getObjectById, nasaCatalog, panelViewMode, sectorId]);
 
   const categoryCounts = useMemo(() => {
-    const map = {};
-    for (const cat of OUTER_CATEGORY_FILTERS) {
-      map[cat.id] =
-        cat.id === "all"
-          ? scopedBaseObjects.length
-          : scopedBaseObjects.filter((o) => o.category === cat.id).length;
+    const map = {
+      all: scopedBaseObjects.length,
+      "multi-planet": 0,
+      "habitable-zone": 0,
+      stars: 0,
+      exoplanets: 0,
+      nebulae: 0,
+      "black-holes": 0,
+      galaxies: 0,
+    };
+    for (let i = 0; i < scopedBaseObjects.length; i += 1) {
+      const o = scopedBaseObjects[i];
+      if (map[o.category] !== undefined) map[o.category] += 1;
+      if ((o.planetCount || 0) >= 2) map["multi-planet"] += 1;
+      if (o.inHabitableZone || o.hasHabitableZonePlanet) map["habitable-zone"] += 1;
     }
     return map;
   }, [scopedBaseObjects]);
 
   const displayedObjects = useMemo(() => {
     const q = panelFilterQuery.trim().toLowerCase();
-    const list = scopedBaseObjects.filter((obj) => {
-      if (categoryFilter !== "all" && obj.category !== categoryFilter) return false;
-      if (!q) return true;
-      return `${obj.name} ${obj.designation} ${obj.type} ${obj.constellation} ${obj.hostSystem}`
-        .toLowerCase()
-        .includes(q);
-    });
-    const order = {
+    const filtered = [];
+    for (let i = 0; i < scopedBaseObjects.length; i += 1) {
+      const obj = scopedBaseObjects[i];
+      if (categoryFilter === "multi-planet") {
+        if ((obj.planetCount || 0) < 2) continue;
+      } else if (categoryFilter === "habitable-zone") {
+        if (!obj.inHabitableZone && !obj.hasHabitableZonePlanet) continue;
+      } else if (categoryFilter !== "all" && obj.category !== categoryFilter) {
+        continue;
+      }
+
+      if (q) {
+        const hay = `${obj.name} ${obj.type || ""} ${obj.hostSystem || ""} ${obj.discoveryFacility || ""}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      }
+      filtered.push(obj);
+    }
+
+    // Hero & landmark systems first, then sorted cleanly by distance or planet count
+    const catOrder = {
       galaxies: 0,
       "black-holes": 1,
       nebulae: 2,
       stars: 3,
       exoplanets: 4,
     };
-    list.sort((a, b) => (order[a.category] ?? 9) - (order[b.category] ?? 9));
-    return list;
-  }, [scopedBaseObjects, categoryFilter, panelFilterQuery]);
+    const inStarSector =
+      panelViewMode === "sector" && getObjectById(sectorId)?.kind === "star";
 
-  const selectedObj = selectedId ? OUTER_OBJECT_BY_ID.get(selectedId) || null : null;
-  const hoveredObj = hoveredId ? OUTER_OBJECT_BY_ID.get(hoveredId) || null : null;
-  const sectorObj = OUTER_OBJECT_BY_ID.get(sectorId) || null;
+    filtered.sort((a, b) => {
+      // Inside an individual star system's Sector list: host star first, then planets ordered innermost -> outermost
+      if (inStarSector) {
+        if (a.id === sectorId) return -1;
+        if (b.id === sectorId) return 1;
+        return (a.orbitRadius || a.semiMajorAxisAu || 9999) - (b.orbitRadius || b.semiMajorAxisAu || 9999);
+      }
+      const aHero = a.isDynamicNasa ? 1 : 0;
+      const bHero = b.isDynamicNasa ? 1 : 0;
+      if (aHero !== bHero) return aHero - bHero;
+      if (categoryFilter === "multi-planet") {
+        return (b.planetCount || 0) - (a.planetCount || 0);
+      }
+      if (aHero === 0) {
+        return (catOrder[a.category] ?? 9) - (catOrder[b.category] ?? 9);
+      }
+      return (a.distanceLy || 999999) - (b.distanceLy || 999999);
+    });
+    return filtered;
+  }, [scopedBaseObjects, categoryFilter, panelFilterQuery, panelViewMode, sectorId, getObjectById]);
+
+  const paginatedObjects = useMemo(
+    () => displayedObjects.slice(0, visibleLimit),
+    [displayedObjects, visibleLimit]
+  );
+
+  const selectedObj = getObjectById(selectedId);
+  const selectedChildren = useMemo(
+    () => (selectedObj ? getChildrenForId(selectedObj.id) : []),
+    [getChildrenForId, selectedObj]
+  );
+  const selectedParent = selectedObj?.parentId
+    ? getObjectById(selectedObj.parentId)
+    : null;
+
+  const hoveredObj = getObjectById(hoveredId);
+  const sectorObj = getObjectById(sectorId);
   const sectorParent =
-    sectorObj?.parentId ? OUTER_OBJECT_BY_ID.get(sectorObj.parentId) || null : null;
+    sectorObj?.parentId && sectorObj.parentId !== "milky-way"
+      ? getObjectById(sectorObj.parentId)
+      : null;
   const backLabel = sectorParent ? sectorParent.name : "Outer Space";
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#020308] text-white select-none">
+    <div className="relative h-full w-full overflow-hidden bg-[#000000] text-white select-none">
       {/* 60fps Three.js Outer Space Deep-Universe Canvas */}
       <div
         ref={mountRef}
@@ -460,13 +635,20 @@ function OuterSpacePage() {
       {hoveredObj && !flightState.inFlight && (
         <div
           style={GLASS_SURFACE}
-          className="pointer-events-none fixed bottom-24 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-xs"
+          className={`pointer-events-none fixed left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-xs ${
+            bhTelemetry?.active ? "bottom-[7.5rem]" : "bottom-24"
+          }`}
         >
-          <span className={`h-2 w-2 rounded-full ${getDotColor(hoveredObj.category)}`} />
+          <span className={`h-2 w-2 rounded-full ${getDotColor(hoveredObj)}`} />
           <span className="font-semibold text-white">{hoveredObj.name}</span>
           <span className="font-mono text-[10.5px] text-slate-400">
             {hoveredObj.distanceLabel}
           </span>
+          {(hoveredObj.inHabitableZone || hoveredObj.hasHabitableZonePlanet) && (
+            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+              HZ
+            </span>
+          )}
         </div>
       )}
 
@@ -494,8 +676,12 @@ function OuterSpacePage() {
                   handleFlyTo(globalSearchMatches[0].id, { openInspector: true });
                 }
               }}
-              placeholder="Search Sagittarius A*, TRAPPIST-1, Pillars, Andromeda, M87*..."
-              aria-label="Search Outer Space deep-universe catalog"
+              placeholder={
+                nasaCatalog
+                  ? `Search ${nasaCatalog.meta.planetCount.toLocaleString()} exoplanets, ${nasaCatalog.meta.systemCount.toLocaleString()} stars, Kepler, TOI, M87*...`
+                  : "Search Sagittarius A*, TRAPPIST-1, Kepler-90, TOI-700, M87*..."
+              }
+              aria-label="Search Outer Space and NASA Exoplanet Archive"
               className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-slate-400 focus:outline-none"
             />
             {globalQuery && (
@@ -529,22 +715,29 @@ function OuterSpacePage() {
                       key={item.id}
                       type="button"
                       onClick={() => handleFlyTo(item.id, { openInspector: true })}
-                      className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.08]"
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.08]"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
-                          className={`h-2 w-2 shrink-0 rounded-full ${getDotColor(item.category)}`}
+                          className={`h-2 w-2 shrink-0 rounded-full ${getDotColor(item)}`}
                         />
                         <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-white">
-                            {item.name}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-semibold text-white">
+                              {item.name}
+                            </p>
+                            {(item.inHabitableZone || item.hasHabitableZonePlanet) && (
+                              <span className="shrink-0 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.2 font-mono text-[8.5px] font-semibold text-emerald-200">
+                                HZ
+                              </span>
+                            )}
+                          </div>
                           <p className="truncate text-[10px] text-slate-400">
                             {item.type} · {item.distanceLabel}
                           </p>
                         </div>
                       </div>
-                      <span className="shrink-0 rounded-lg border border-white/25 bg-white/10 px-2 py-0.5 font-mono text-[9px] font-semibold tracking-wider text-white uppercase">
+                      <span className="shrink-0 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 font-mono text-[9px] font-semibold tracking-wider text-sky-100 uppercase">
                         FLY TO
                       </span>
                     </button>
@@ -573,7 +766,7 @@ function OuterSpacePage() {
                 type="button"
                 onClick={() => handleFlyTo(id, { openInspector: true })}
                 style={isActive ? ACTIVE_PILL : GLASS_SURFACE}
-                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[10px] font-medium tracking-wider uppercase transition-colors ${
+                className={`shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[10px] font-medium tracking-wider uppercase transition-colors ${
                   isActive
                     ? "text-sky-100"
                     : "text-slate-200 hover:bg-white/10 hover:text-white"
@@ -586,6 +779,37 @@ function OuterSpacePage() {
         </div>
       </div>
 
+      {/* Live Gravitational Time Dilation Mini Pill (Centered above dock when orbiting a Black Hole) */}
+      {!flightState.inFlight && bhTelemetry?.active && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+          <div
+            style={DOCK_SURFACE}
+            className="pointer-events-auto flex items-center gap-2.5 rounded-full border-amber-400/25 px-3.5 py-1.5 text-[11px]"
+          >
+            <Clock size={12} className="shrink-0 text-amber-300" />
+            <span className="hidden font-mono text-[10px] font-semibold tracking-wider text-amber-200/90 uppercase sm:inline">
+              {bhTelemetry.name}
+            </span>
+            <span className="hidden h-3 w-px bg-white/15 sm:inline-block" />
+            <span className="font-mono font-semibold tabular-nums text-white">
+              1 hr here ={" "}
+              <span className="text-amber-300">
+                {formatEarthTimePerLocalHour(bhTelemetry.dilationFactor)}
+              </span>{" "}
+              on Earth
+            </span>
+            <span className="h-3 w-px bg-white/15" />
+            <span className="font-mono text-[10.5px] tabular-nums text-slate-300">
+              r = {formatSchwarzschildRatio(bhTelemetry.rOverRs)} r_s
+            </span>
+            <span className="hidden h-3 w-px bg-white/15 md:inline-block" />
+            <span className="hidden font-mono text-[10.5px] tabular-nums text-amber-200 md:inline">
+              {bhTelemetry.escapeVelPctC.toFixed(1)}% c
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Floating Live Cosmic Transit Pill (Shown directly above bottom dock ONLY during flight) */}
       {flightState.inFlight && (
         <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
@@ -595,11 +819,11 @@ function OuterSpacePage() {
           >
             <div className="pointer-events-none absolute top-0 right-0 left-0 h-[2px] bg-white/5">
               <div
-                className="h-full bg-white transition-[width] duration-75"
+                className="h-full bg-sky-400 transition-[width] duration-75"
                 style={{ width: `${Math.round(flightState.progress * 100)}%` }}
               />
             </div>
-            <Navigation size={12} className="shrink-0 animate-pulse text-white" />
+            <Navigation size={12} className="shrink-0 animate-pulse text-sky-300" />
             <span className="font-semibold tracking-wide text-white uppercase">
               {flightState.originName} → {flightState.destName}
             </span>
@@ -618,15 +842,14 @@ function OuterSpacePage() {
         </div>
       )}
 
-      {/* Unified Bottom HUD Dock: Layer Toggles + Camera/Zoom/Speed Controls */}
+      {/* Unified Bottom HUD Dock: Layer Toggles (incl. Green Belt) + Camera/Zoom/Speed Controls */}
       <div className="pointer-events-none fixed inset-x-4 bottom-4 z-20 flex justify-center">
         <div
           style={DOCK_SURFACE}
           className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {/* Scene Layer Toggles: Stars, Nebulae, Black Holes, Galaxies, Cosmic Web */}
           <div className="flex shrink-0 items-center gap-1">
-            {LAYER_TOGGLES.map(({ id, label, Icon }) => {
+            {LAYER_TOGGLES.map(({ id, label, Icon, isHz }) => {
               const active = layers[id];
               return (
                 <button
@@ -634,14 +857,25 @@ function OuterSpacePage() {
                   type="button"
                   onClick={() => handleToggleLayer(id)}
                   aria-pressed={active}
-                  style={active ? ACTIVE_PILL : undefined}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                  style={active ? (isHz ? ACTIVE_HZ_PILL : ACTIVE_PILL) : undefined}
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
                     active
-                      ? "text-sky-100"
+                      ? isHz
+                        ? "text-emerald-100"
+                        : "text-sky-100"
                       : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
                   }`}
                 >
-                  <Icon size={12} className={active ? "text-sky-300" : "text-slate-400"} />
+                  <Icon
+                    size={12}
+                    className={
+                      active
+                        ? isHz
+                          ? "text-emerald-300"
+                          : "text-sky-300"
+                        : "text-slate-400"
+                    }
+                  />
                   <span>{label}</span>
                 </button>
               );
@@ -650,14 +884,13 @@ function OuterSpacePage() {
 
           <div className="mx-1 h-6 w-px shrink-0 bg-white/10" />
 
-          {/* Camera & Flight Controls: Track, Overview, −/+ Zoom, 1x/2x/4x Speed */}
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={handleToggleTrack}
               aria-pressed={!isPaused}
               style={!isPaused ? ACTIVE_PILL : undefined}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
                 !isPaused
                   ? "text-sky-100"
                   : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
@@ -671,7 +904,7 @@ function OuterSpacePage() {
               type="button"
               onClick={handleZoomOverview}
               title="Zoom out to Local Universe & Cosmic Web overview"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider text-slate-200 transition-colors hover:border-sky-400/35 hover:bg-sky-500/15 hover:text-sky-100"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider text-slate-200 transition-colors hover:border-sky-400/35 hover:bg-sky-500/15 hover:text-sky-100"
             >
               <Globe2 size={12} className="text-sky-300" />
               <span>Overview</span>
@@ -686,7 +919,7 @@ function OuterSpacePage() {
                 onPointerCancel={stopContinuousZoom}
                 aria-label="Zoom out"
                 title="Zoom Out (−) · Hold for continuous zoom"
-                className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <Minus size={12} />
               </button>
@@ -698,7 +931,7 @@ function OuterSpacePage() {
                 onPointerCancel={stopContinuousZoom}
                 aria-label="Zoom in"
                 title="Zoom In (+) · Hold for continuous zoom"
-                className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <Plus size={12} />
               </button>
@@ -713,7 +946,7 @@ function OuterSpacePage() {
                     type="button"
                     onClick={() => handleSpeedChange(opt)}
                     style={active ? ACTIVE_PILL : undefined}
-                    className={`rounded-lg border px-2 py-1 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
+                    className={`cursor-pointer rounded-lg border px-2 py-1 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
                       active
                         ? "text-sky-100"
                         : "border-transparent text-slate-400 hover:text-white"
@@ -724,11 +957,32 @@ function OuterSpacePage() {
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-pressed={!isMuted}
+              aria-label={isMuted ? "Enable space ambient sound" : "Mute space ambient sound"}
+              title={isMuted ? "Enable NASA-style deep-space ambient audio" : "Mute ambient audio"}
+              style={!isMuted ? ACTIVE_PILL : undefined}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                !isMuted
+                  ? "text-sky-100"
+                  : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
+              }`}
+            >
+              {isMuted ? (
+                <VolumeX size={12} className="text-slate-400" />
+              ) : (
+                <Volume2 size={12} className="text-sky-300" />
+              )}
+              <span>Sound</span>
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Right-Side Collapsible Panel: Frameless White Inspector OR Master/Sector List */}
+      {/* Right-Side Collapsible Dark Frosted-Glass Panel: Object Inspector OR Master/Sector List */}
       {panelCollapsed ? (
         <div className="pointer-events-none fixed top-4 right-4 z-20 flex justify-end">
           <button
@@ -737,9 +991,9 @@ function OuterSpacePage() {
             style={GLASS_SURFACE}
             aria-expanded="false"
             aria-label="Expand Outer Space panel"
-            className="pointer-events-auto group flex items-center gap-2.5 rounded-full px-3.5 py-2 text-left text-white transition-colors hover:bg-white/10"
+            className="pointer-events-auto group flex cursor-pointer items-center gap-2.5 rounded-full px-3.5 py-2 text-left text-white transition-colors hover:bg-white/10"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-full border border-white/25 bg-white/10 text-white">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/15 text-sky-300">
               <Sparkles size={13} />
             </span>
             <span className="text-xs font-semibold tracking-wide">
@@ -749,8 +1003,8 @@ function OuterSpacePage() {
                   ? "Outer Space"
                   : `${sectorObj?.name || "Milky Way"} Sector`}
             </span>
-            <span className="rounded-full border border-white/20 bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
-              {displayedObjects.length}
+            <span className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+              {displayedObjects.length.toLocaleString()}
             </span>
             <ChevronDown
               size={14}
@@ -771,8 +1025,13 @@ function OuterSpacePage() {
                   ? sectorObj?.name || "Outer Space"
                   : "Outer Space"
               }
+              childObjects={selectedChildren}
+              parentObject={selectedParent}
+              bhTelemetry={bhTelemetry}
               isInOrbit={!flightState.inFlight && parkedTargetId === selectedObj.id}
               onFlyTo={(id) => handleFlyTo(id, { openInspector: true })}
+              onViewSystem={handleViewSystem}
+              onOpenSolarSystem={handleOpenSolarSystem}
               onJumpChildOrParent={(id) => handleFlyTo(id, { openInspector: true })}
               onClose={() => setSelectedId(null)}
               onCollapse={() => setPanelCollapsed(true)}
@@ -788,7 +1047,7 @@ function OuterSpacePage() {
                     <button
                       type="button"
                       onClick={handleBackNavigation}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-white transition-colors hover:border-white/45 hover:bg-white/15"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-sky-100 transition-all duration-150 ease-out hover:border-sky-400/65 hover:bg-sky-500/20 hover:text-white hover:shadow-[0_0_12px_rgba(56,189,248,0.28)] active:scale-[0.97]"
                     >
                       <ArrowLeft size={11} />
                       <span>{backLabel}</span>
@@ -800,12 +1059,8 @@ function OuterSpacePage() {
                     >
                       <button
                         type="button"
-                        onClick={() => {
-                          setPanelViewMode("global");
-                          setCategoryFilter("all");
-                          setPanelFilterQuery("");
-                        }}
-                        className="shrink-0 transition-colors hover:text-white"
+                        onClick={handleReturnToOuterSpace}
+                        className="shrink-0 cursor-pointer transition-colors hover:text-white"
                       >
                         Outer Space
                       </button>
@@ -815,7 +1070,7 @@ function OuterSpacePage() {
                           <button
                             type="button"
                             onClick={() => handleDrillSector(sectorParent.id)}
-                            className="shrink-0 transition-colors hover:text-white"
+                            className="shrink-0 cursor-pointer transition-colors hover:text-white"
                           >
                             {sectorParent.name}
                           </button>
@@ -831,7 +1086,7 @@ function OuterSpacePage() {
 
                 <div className="mb-3 flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-white">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-400/25 bg-sky-500/15 text-sky-300">
                       <Sparkles size={15} />
                     </div>
                     <div className="min-w-0">
@@ -842,22 +1097,26 @@ function OuterSpacePage() {
                       </h1>
                       <p className="truncate text-[11px] text-slate-400">
                         {panelViewMode === "global"
-                          ? `${OUTER_SPACE_OBJECTS.length} stars, exoplanets, nebulae, BHs & galaxies`
-                          : `Systems & objects inside ${sectorObj?.name}`}
+                          ? nasaCatalog
+                            ? `${nasaCatalog.meta.planetCount.toLocaleString()} NASA exoplanets · ${nasaCatalog.meta.systemCount.toLocaleString()} star systems`
+                            : "Loading NASA Exoplanet Archive..."
+                          : sectorObj?.kind === "star"
+                            ? `Host star & ${getChildrenForId(sectorId).length} confirmed ${getChildrenForId(sectorId).length === 1 ? "exoplanet" : "exoplanets"}`
+                            : `Systems & objects inside ${sectorObj?.name}`}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
-                    <span className="rounded-full border border-white/20 bg-white/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-white">
-                      {displayedObjects.length}
+                    <span className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-sky-200">
+                      {displayedObjects.length.toLocaleString()}
                     </span>
                     <button
                       type="button"
                       onClick={() => setPanelCollapsed(true)}
                       aria-label="Minimize Outer Space panel"
                       title="Minimize panel"
-                      className="rounded-xl border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                      className="cursor-pointer rounded-xl border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
                     >
                       <ChevronUp size={13} />
                     </button>
@@ -865,15 +1124,18 @@ function OuterSpacePage() {
                 </div>
 
                 {/* Filter Input */}
-                <div className="mb-2.5 flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-2.5 py-1.5 focus-within:border-white/40">
+                <div className="mb-2.5 flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-2.5 py-1.5 focus-within:border-sky-400/45">
                   <Search size={12} className="shrink-0 text-slate-400" />
                   <input
                     type="text"
                     value={panelFilterQuery}
-                    onChange={(e) => setPanelFilterQuery(e.target.value)}
+                    onChange={(e) => {
+                      setPanelFilterQuery(e.target.value);
+                      setVisibleLimit(PAGE_SIZE);
+                    }}
                     placeholder={
                       panelViewMode === "global"
-                        ? "Filter deep-space catalog..."
+                        ? "Filter NASA exoplanets, stars, galaxies..."
                         : `Filter ${sectorObj?.name} objects...`
                     }
                     className="min-w-0 flex-1 bg-transparent text-[11px] text-white placeholder:text-slate-400 focus:outline-none"
@@ -881,7 +1143,10 @@ function OuterSpacePage() {
                   {panelFilterQuery && (
                     <button
                       type="button"
-                      onClick={() => setPanelFilterQuery("")}
+                      onClick={() => {
+                        setPanelFilterQuery("");
+                        setVisibleLimit(PAGE_SIZE);
+                      }}
                       aria-label="Clear filter"
                       className="text-slate-400 hover:text-white"
                     >
@@ -890,36 +1155,56 @@ function OuterSpacePage() {
                   )}
                 </div>
 
-                {/* Single-Row Scrollable Category Pills */}
+                {/* Single-Row Scrollable Category Pills (incl. MULTI-PLANET & HABITABLE ZONE) */}
                 <div className="mb-3 flex flex-nowrap items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {OUTER_CATEGORY_FILTERS.map((cat) => {
                     const active = categoryFilter === cat.id;
                     const count = categoryCounts[cat.id] ?? 0;
                     const dimmed = count === 0 && !active;
+                    const isHz = cat.id === "habitable-zone";
                     return (
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() => setCategoryFilter(cat.id)}
-                        style={active ? ACTIVE_PILL : undefined}
-                        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
+                        onClick={() => {
+                          setCategoryFilter(cat.id);
+                          setVisibleLimit(PAGE_SIZE);
+                        }}
+                        style={
                           active
-                            ? "text-sky-100"
+                            ? isHz
+                              ? ACTIVE_HZ_PILL
+                              : ACTIVE_PILL
+                            : undefined
+                        }
+                        className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
+                          active
+                            ? isHz
+                              ? "text-emerald-100"
+                              : "text-sky-100"
                             : dimmed
                               ? "border-white/[0.06] bg-white/[0.02] text-slate-500 opacity-45 hover:opacity-80"
                               : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08] hover:text-white"
                         }`}
                       >
                         <span>{cat.label}</span>
-                        <span className={active ? "text-sky-300" : "text-slate-500"}>
-                          {count}
+                        <span
+                          className={
+                            active
+                              ? isHz
+                                ? "text-emerald-300"
+                                : "text-sky-300"
+                              : "text-slate-500"
+                          }
+                        >
+                          {count.toLocaleString()}
                         </span>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Scrollable Catalog List */}
+                {/* Paginated Catalog List (Zero React lag even across 11,300+ items!) */}
                 <div className="sidebar-scroll flex-1 space-y-1.5 overflow-y-auto pr-0.5">
                   {displayedObjects.length === 0 ? (
                     <div className="flex flex-col items-center justify-center px-3 py-8 text-center">
@@ -930,12 +1215,8 @@ function OuterSpacePage() {
                       {panelViewMode === "sector" && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setPanelViewMode("global");
-                            setCategoryFilter("all");
-                            setPanelFilterQuery("");
-                          }}
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white/20"
+                          onClick={handleReturnToOuterSpace}
+                          className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white/20"
                         >
                           <ArrowLeft size={12} />
                           <span>Back to Outer Space</span>
@@ -943,68 +1224,86 @@ function OuterSpacePage() {
                       )}
                     </div>
                   ) : (
-                    displayedObjects.map((obj) => {
-                      const childrenCount = childCountById.get(obj.id) || 0;
-                      return (
-                        <div
-                          key={obj.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 transition-colors hover:border-white/15 hover:bg-white/[0.06]"
-                        >
-                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                            <span
-                              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${getDotColor(obj.category)}`}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
+                    <>
+                      {paginatedObjects.map((obj) => {
+                        const childrenCount = getChildrenForId(obj.id).length;
+                        return (
+                          <div
+                            key={obj.id}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-3 py-2 transition-colors hover:border-white/15 hover:bg-white/[0.06]"
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                              <span
+                                className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${getDotColor(obj)}`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleInspectOnly(obj.id)}
+                                    className="min-w-0 cursor-pointer truncate text-left text-xs font-semibold text-white transition-colors hover:text-sky-200"
+                                  >
+                                    {obj.name}
+                                  </button>
+                                  {(obj.inHabitableZone || obj.hasHabitableZonePlanet) && (
+                                    <span className="shrink-0 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.2 font-mono text-[8px] font-semibold text-emerald-200">
+                                      HZ
+                                    </span>
+                                  )}
+                                  {childrenCount > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDrillSector(obj.id)}
+                                      className="shrink-0 cursor-pointer rounded-full border border-white/20 bg-white/[0.07] px-1.5 py-0.2 font-mono text-[8.5px] font-medium text-white/85 hover:border-sky-400/50 hover:bg-sky-500/20"
+                                    >
+                                      {childrenCount}
+                                    </button>
+                                  )}
+                                </div>
                                 <button
                                   type="button"
                                   onClick={() => handleInspectOnly(obj.id)}
-                                  className="min-w-0 truncate text-left text-xs font-semibold text-white transition-colors hover:text-sky-200"
+                                  className="block w-full cursor-pointer truncate text-left text-[10px] text-slate-400"
                                 >
-                                  {obj.name}
+                                  {obj.type} · {obj.distanceLabel}
                                 </button>
-                                {childrenCount > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDrillSector(obj.id)}
-                                    className="shrink-0 rounded-full border border-white/20 bg-white/[0.07] px-1.5 py-0.2 font-mono text-[8.5px] font-medium text-white/85 hover:border-white/50 hover:bg-white/15"
-                                  >
-                                    {childrenCount} inside
-                                  </button>
-                                )}
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => handleInspectOnly(obj.id)}
-                                className="block w-full truncate text-left text-[10px] text-slate-400"
-                              >
-                                {obj.type} · {obj.distanceLabel}
-                              </button>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleFlyTo(obj.id, { openInspector: true })
+                              }
+                              className="shrink-0 cursor-pointer rounded-lg border border-white/10 bg-white/[0.05] px-2.5 py-1 font-mono text-[9px] font-semibold tracking-wider text-sky-200 transition-all duration-150 ease-out hover:scale-[1.04] hover:border-sky-400/70 hover:bg-sky-500/25 hover:text-white hover:shadow-[0_0_12px_rgba(56,189,248,0.35)] active:scale-[0.97]"
+                            >
+                              FLY
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleFlyTo(obj.id, { openInspector: childrenCount === 0 })
-                            }
-                            className="shrink-0 rounded-lg border border-white/15 bg-white/[0.06] px-2 py-1 font-mono text-[9px] font-semibold tracking-wider text-white transition-colors hover:border-white/50 hover:bg-white hover:text-[#070b14]"
-                          >
-                            FLY
-                          </button>
-                        </div>
-                      );
-                    })
+                        );
+                      })}
+
+                      {displayedObjects.length > visibleLimit && (
+                        <button
+                          type="button"
+                          onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+                          className="mt-1 flex w-full cursor-pointer items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] py-2 font-mono text-[10px] font-semibold tracking-wider text-sky-200 transition-colors hover:border-sky-400/45 hover:bg-sky-500/15 hover:text-white"
+                        >
+                          LOAD {Math.min(PAGE_SIZE, displayedObjects.length - visibleLimit)} MORE (
+                          {(displayedObjects.length - visibleLimit).toLocaleString()} REMAINING)
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
 
                 <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.07] pt-2 text-[10px] text-slate-400">
                   <span className="inline-flex items-center gap-1">
-                    <Sparkles size={11} className="text-white/75" />
-                    JWST · Hubble · EHT
+                    <Sparkles size={11} className="text-sky-300" />
+                    NASA Exoplanet Archive
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <Compass size={11} />
-                    Click Any Object
+                    Click Any Star
                   </span>
                 </div>
               </div>

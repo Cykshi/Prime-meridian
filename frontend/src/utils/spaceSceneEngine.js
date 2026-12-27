@@ -17,12 +17,15 @@ import {
   METEOR_SHOWER_BY_ID,
   MISSION_BY_ID,
   auToSceneRadius,
+  computeCometTrueAnomalyAtDate,
   computeMissionPosition,
   computeSolarSystemPositions,
   earthAltitudeKmToSceneRadius,
   getHighlightedShowerId,
+  isSpacecraftLaunchedAt,
   propagateEarthSatellitesInPlace,
 } from "./spaceCatalog.js";
+import { buildMissionReplayPlan } from "./missionTrajectoryEngine.js";
 import {
   SPACE_TEXTURE_URLS,
   createAtmosphericRimMaterial,
@@ -32,6 +35,9 @@ import {
   createEarthCloudsMaterial,
   createEarthSurfaceMaterial,
   createGlowSpriteTexture,
+  createHeliosphereEnvelope,
+  createKuiperBeltParticleField,
+  createOortCloudParticleShell,
   createPhotographicRingMesh,
   createPhotographicSunMaterial,
   createPotatoMoonGeometry,
@@ -39,7 +45,9 @@ import {
   createSolarCoronaTexture,
   createSolarProminences,
   createSpaceEnvironmentMap,
+  createZodiacalGasVeil,
 } from "./planetShaders.js";
+import { createHabitableZoneRing } from "./outerSpaceShaders.js";
 import {
   createDebrisFragmentGeometry,
   createHeroSpacecraftModel,
@@ -86,7 +94,14 @@ export const SPACE_SCENE_ENGINE_REV = Date.now();
  * Create and mount the photorealistic 60fps Three.js Solar System, PBR Spacecraft & Flight Engine.
  */
 export function createSpaceSceneEngine(container, callbacks) {
-  const { onFlightUpdate, onSelectObject, onEmptyClick, onHoverChange, onArrival } = callbacks;
+  const {
+    onFlightUpdate,
+    onSelectObject,
+    onEmptyClick,
+    onHoverChange,
+    onArrival,
+    onReplayUpdate,
+  } = callbacks;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#020409");
@@ -254,6 +269,35 @@ export function createSpaceSceneEngine(container, callbacks) {
   })();
   asteroidBeltsGroup.add(mainBeltDustPoints);
 
+  // Visible Outer Kuiper Belt (8,600+ pale icy blue-grey particles spanning past Neptune, Pluto & Eris)
+  const kuiperBeltParticles = createKuiperBeltParticleField(
+    circularPointTex,
+    auToSceneRadius
+  );
+  asteroidBeltsGroup.add(kuiperBeltParticles);
+
+  // Expansive 3D Spherical Oort Cloud shell (6,000 ultra-fine icy particles enveloping the outer Solar System)
+  const oortCloudParticles = createOortCloudParticleShell(circularPointTex);
+  asteroidBeltsGroup.add(oortCloudParticles);
+
+  // Subtle volumetric ecliptic zodiacal dust & interplanetary gas veil + outer Heliosphere / Heliopause cavity
+  const zodiacalGasVeil = createZodiacalGasVeil();
+  asteroidBeltsGroup.add(zodiacalGasVeil.group);
+
+  const heliosphereEnvelope = createHeliosphereEnvelope();
+  asteroidBeltsGroup.add(heliosphereEnvelope.mesh);
+
+  // Solar System Kopparapu Habitable Zone ("Green Belt"): 0.95 - 1.67 AU (conservative core 0.99 - 1.67 AU)
+  // Reuses the exact Outer Space translucent emerald GLSL shader mapped via auToSceneRadius
+  const solarHabitableZoneRing = createHabitableZoneRing(
+    auToSceneRadius(0.95),
+    auToSceneRadius(0.99),
+    auToSceneRadius(1.64),
+    auToSceneRadius(1.67)
+  );
+  solarHabitableZoneRing.visible = true;
+  scene.add(solarHabitableZoneRing);
+
   // Photorealistic volumetric solar-system comets (soft coma + dual volumetric particle tails + invisible hit-spheres)
   const comets = ACTIVE_COMETS.map((cfg, idx) => {
     const obj = createCometObject(
@@ -287,8 +331,11 @@ export function createSpaceSceneEngine(container, callbacks) {
   let earthCloudsMesh = null;
   const ringUniformTargets = [];
 
-  const nowDate = new Date();
-  let bodyPositions = computeSolarSystemPositions(nowDate);
+  let isLiveClock = true;
+  let simulationDate = new Date();
+  let bodyPositions = computeSolarSystemPositions(simulationDate);
+  let targetBodyPositions = bodyPositions;
+  let bodyLerpActive = false;
 
   for (const body of CELESTIAL_BODIES) {
     const group = new THREE.Group();
@@ -456,6 +503,7 @@ export function createSpaceSceneEngine(container, callbacks) {
         pts.push(new THREE.Vector3(Math.cos(a) * r, 0, -Math.sin(a) * r));
       }
       const line = buildOrbitLine(pts, "#cbd5e1", 0.18);
+      line.userData.bodyId = body.id;
       planetOrbitGroup.add(line);
       planetOrbitLines.push(line);
     }
@@ -680,10 +728,11 @@ export function createSpaceSceneEngine(container, callbacks) {
     syncEarthSatLod(0, true);
   }
 
-  // Unified main-screen HUD layer toggles (all ON by default)
+  // Unified main-screen HUD layer toggles (Orbits/Green Belt/Satellites/Debris/Meteors/Belts ON, Labels OFF by default)
   const layerVisibility = {
     orbits: true,
-    labels: true,
+    habitableZone: true,
+    labels: false,
     satellites: true,
     debris: true,
     meteors: true,
@@ -722,15 +771,19 @@ export function createSpaceSceneEngine(container, callbacks) {
     const useWidePoints = camToEarth >= 125;
 
     // 1. Update 3D Hero Models (ISS, Tiangong, Hubble)
+    const replayHideAllSats = Boolean(activeReplay);
     for (let i = 0; i < earthSatellites.length; i += 1) {
       const s = earthSatellites[i];
       if (!EARTH_HERO_IDS.has(s.id)) continue;
       const g = earthHeroModels.get(s.id);
       if (!g) continue;
+      const launched = isSpacecraftLaunchedAt(s, simulationDate);
       const vis =
-        isCategoryVisible(s.category, earthSatFilterCategory) ||
-        s.id === currentFocusId ||
-        s.id === selectedId;
+        !replayHideAllSats &&
+        launched &&
+        (isCategoryVisible(s.category, earthSatFilterCategory) ||
+          s.id === currentFocusId ||
+          s.id === selectedId);
       g.visible = vis;
       if (vis) {
         g.position.set(s.localScene[0], s.localScene[1], s.localScene[2]);
@@ -760,7 +813,13 @@ export function createSpaceSceneEngine(container, callbacks) {
         earthSatellites.find((s) => s.id === currentFocusId)) ||
       (!EARTH_HERO_IDS.has(selectedId) &&
         earthSatellites.find((s) => s.id === selectedId));
-    if (activeNonHeroSat && activeNonHeroSat.category !== "debris" && camToEarth < 80) {
+    if (
+      !replayHideAllSats &&
+      activeNonHeroSat &&
+      isSpacecraftLaunchedAt(activeNonHeroSat, simulationDate) &&
+      activeNonHeroSat.category !== "debris" &&
+      camToEarth < 80
+    ) {
       dynamicEarthOrbiter.visible = true;
       dynamicEarthOrbiter.position.set(
         activeNonHeroSat.localScene[0],
@@ -773,15 +832,16 @@ export function createSpaceSceneEngine(container, callbacks) {
     }
 
     // 2. Toggle Mid-Range 3D Silhouettes/Debris vs Wide Lightweight Points
-    if (earthSatSilhouetteMesh) earthSatSilhouetteMesh.visible = !useWidePoints;
-    if (earthDebrisMesh) earthDebrisMesh.visible = !useWidePoints;
-    if (earthWidePoints) earthWidePoints.visible = useWidePoints;
+    if (earthSatSilhouetteMesh) earthSatSilhouetteMesh.visible = !replayHideAllSats && !useWidePoints;
+    if (earthDebrisMesh) earthDebrisMesh.visible = !replayHideAllSats && !useWidePoints;
+    if (earthWidePoints) earthWidePoints.visible = !replayHideAllSats && useWidePoints;
 
-    if (!useWidePoints) {
+    if (!replayHideAllSats && !useWidePoints) {
       if (earthSatSilhouetteMesh) {
         for (let k = 0; k < earthSatIndices.length; k += 1) {
           const s = earthSatellites[earthSatIndices[k]];
           const show =
+            isSpacecraftLaunchedAt(s, simulationDate) &&
             isCategoryVisible(s.category, earthSatFilterCategory) &&
             s.id !== activeNonHeroSat?.id;
           satDummy.position.set(s.localScene[0], s.localScene[1], s.localScene[2]);
@@ -800,7 +860,9 @@ export function createSpaceSceneEngine(container, callbacks) {
       if (earthDebrisMesh) {
         for (let k = 0; k < earthDebrisIndices.length; k += 1) {
           const s = earthSatellites[earthDebrisIndices[k]];
-          const show = isCategoryVisible("debris", earthSatFilterCategory);
+          const show =
+            isSpacecraftLaunchedAt(s, simulationDate) &&
+            isCategoryVisible("debris", earthSatFilterCategory);
           satDummy.position.set(s.localScene[0], s.localScene[1], s.localScene[2]);
           if (!show) {
             satDummy.scale.copy(satZeroScale);
@@ -820,11 +882,13 @@ export function createSpaceSceneEngine(container, callbacks) {
       }
     }
 
-    if ((useWidePoints || forceWideUpdate) && earthWidePosAttr) {
+    if (!replayHideAllSats && (useWidePoints || forceWideUpdate) && earthWidePosAttr) {
       const arr = earthWidePosAttr.array;
       for (let i = 0; i < earthSatellites.length; i += 1) {
         const s = earthSatellites[i];
-        const show = isCategoryVisible(s.category, earthSatFilterCategory);
+        const show =
+          isSpacecraftLaunchedAt(s, simulationDate) &&
+          isCategoryVisible(s.category, earthSatFilterCategory);
         if (show) {
           arr[i * 3] = s.localScene[0];
           arr[i * 3 + 1] = s.localScene[1];
@@ -1431,29 +1495,302 @@ export function createSpaceSceneEngine(container, callbacks) {
     });
   }
 
+  // === 5F. DIRECTED CINEMATIC MISSION TRAJECTORY REPLAY STATE & SPOTLIGHT ISOLATION ===
+  let activeReplay = null;
+  let lastReplayEmitMs = 0;
+  const replayGroup = new THREE.Group();
+  replayGroup.visible = false;
+  scene.add(replayGroup);
+
+  function clearReplayVisuals() {
+    while (replayGroup.children.length > 0) {
+      const child = replayGroup.children[0];
+      replayGroup.remove(child);
+      child.traverse?.((node) => {
+        if (node.geometry && typeof node.geometry.dispose === "function") {
+          node.geometry.dispose();
+        }
+        const mats = Array.isArray(node.material)
+          ? node.material
+          : node.material
+            ? [node.material]
+            : [];
+        for (const m of mats) {
+          if (m && typeof m.dispose === "function") m.dispose();
+        }
+      });
+    }
+    replayGroup.visible = false;
+  }
+
+  function emitReplayTelemetry(force = false) {
+    if (!activeReplay || !onReplayUpdate) return;
+    const now = performance.now();
+    if (!force && now - lastReplayEmitMs < 50) return;
+    lastReplayEmitMs = now;
+    const st = activeReplay.lastEval || activeReplay.plan.evaluateAt(activeReplay.progress);
+    onReplayUpdate({
+      active: true,
+      id: activeReplay.plan.id,
+      name: activeReplay.plan.name,
+      agency: activeReplay.plan.agency,
+      progress: activeReplay.progress,
+      paused: activeReplay.paused,
+      playbackSpeed: activeReplay.speed,
+      stageNum: st.stage.stageNum,
+      totalStages: st.totalStages,
+      stageTitle: st.stage.title,
+      dateLabel: st.dateLabel,
+      soiBodyId: st.soiBodyId,
+      gravityBody: st.gravityBody,
+      gravityPhase: st.gravityPhase,
+      rKm: st.rKm,
+      velocityKms: st.velocityKms,
+      helioVelocityKms: st.helioVelocityKms,
+      timeScaleSecPerSec: st.timeScaleSecPerSec * activeReplay.speed,
+      baseTimeScaleSecPerSec: st.timeScaleSecPerSec,
+      targetDistKm: st.targetDistKm,
+      targetName: st.targetName,
+      isEarthLaunch: activeReplay.plan.isEarthLaunch,
+    });
+  }
+
+  function stopMissionReplay({ parkAtTarget = false } = {}) {
+    if (!activeReplay) return;
+    const finishedId = activeReplay.plan.id;
+    activeReplay = null;
+    clearReplayVisuals();
+    applyAllLayerVisibility();
+    onReplayUpdate?.({ active: false });
+    if (parkAtTarget && finishedId) {
+      selectObjectById(finishedId);
+      flyTo(finishedId);
+    }
+  }
+
+  function startMissionReplay(targetObj) {
+    if (!targetObj?.id) return;
+    // Cancel any active transit and snap ephemeris interpolation so trajectory aligns cleanly
+    flight = null;
+    if (bodyLerpActive) {
+      bodyPositions = targetBodyPositions;
+      bodyLerpActive = false;
+      for (const body of CELESTIAL_BODIES) {
+        const g = bodyGroups.get(body.id);
+        const p = bodyPositions.get(body.id);
+        if (g && p) g.position.set(p.scene[0], p.scene[1], p.scene[2]);
+      }
+    }
+
+    // Refresh probe position map before building curve so endpoint matches exact live position
+    const mDef = MISSION_BY_ID.get(targetObj.id);
+    if (mDef) {
+      const mp = computeMissionPosition(mDef, bodyPositions, elapsedSec);
+      if (mp) {
+        probePositions.set(mDef.id, mp);
+        const mesh = probeMeshes.get(mDef.id);
+        if (mesh) mesh.position.set(mp.scene[0], mp.scene[1], mp.scene[2]);
+      }
+    }
+
+    const info = getTargetWorldInfo(targetObj.id);
+    if (!info?.worldPos) return;
+
+    const plan = buildMissionReplayPlan(targetObj, bodyPositions, info.worldPos);
+    if (!plan) return;
+
+    clearReplayVisuals();
+
+    // 1. Subtle preview trajectory guide (full spline)
+    const previewGeo = new THREE.BufferGeometry().setFromPoints(plan.sampledPoints);
+    const previewMat = new THREE.LineBasicMaterial({
+      color: plan.trailColor,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    });
+    const previewLine = new THREE.Line(previewGeo, previewMat);
+    replayGroup.add(previewLine);
+
+    // 2. Bright glowing progressive trajectory core + additive aura
+    const trailGeo = new THREE.BufferGeometry().setFromPoints(plan.sampledPoints);
+    trailGeo.setDrawRange(0, 2);
+    const trailCoreMat = new THREE.LineBasicMaterial({
+      color: "#ffffff",
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const trailCoreLine = new THREE.Line(trailGeo, trailCoreMat);
+    trailCoreLine.renderOrder = 6;
+    replayGroup.add(trailCoreLine);
+
+    const trailGlowGeo = new THREE.BufferGeometry().setFromPoints(plan.sampledPoints);
+    trailGlowGeo.setDrawRange(0, 2);
+    const trailGlowMat = new THREE.LineBasicMaterial({
+      color: plan.trailColor,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const trailGlowLine = new THREE.Line(trailGlowGeo, trailGlowMat);
+    trailGlowLine.renderOrder = 5;
+    replayGroup.add(trailGlowLine);
+
+    // 3. Subtle glowing waypoint beacons at launch, gravity assists, and destination
+    for (let i = 0; i < plan.waypoints.length; i += 1) {
+      const wp = plan.waypoints[i];
+      const sp = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: beaconTex,
+          color: wp.color,
+          blending: THREE.AdditiveBlending,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        })
+      );
+      sp.position.copy(wp.pos);
+      const sc = plan.isEarthLaunch ? 1.8 : 7.5;
+      sp.scale.set(sc, sc, 1);
+      replayGroup.add(sp);
+    }
+
+    // 4. Active 3D replay spacecraft proxy + bright thruster plume flare
+    const craftProxy = new THREE.Group();
+    const craftModel = createHeroSpacecraftModel(targetObj.id);
+    craftModel.scale.setScalar(plan.isEarthLaunch ? 0.28 : 0.6);
+    craftProxy.add(craftModel);
+
+    const headGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: beaconTex,
+        color: plan.trailColor,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      })
+    );
+    headGlow.scale.set(plan.isEarthLaunch ? 1.5 : 5.2, plan.isEarthLaunch ? 1.5 : 5.2, 1);
+    craftProxy.add(headGlow);
+    replayGroup.add(craftProxy);
+
+    replayGroup.visible = true;
+
+    const initEval = plan.evaluateAt(0);
+    craftProxy.position.copy(initEval.position);
+    lookAtPoint.copy(initEval.position);
+    orbitState.targetDistance = initEval.camDistance;
+    orbitState.distance = initEval.camDistance * 1.15;
+    orbitState.targetPitch = initEval.camPitch;
+    orbitState.pitch = initEval.camPitch;
+    orbitState.targetYaw = 0.45;
+    orbitState.yaw = 0.45;
+
+    activeReplay = {
+      plan,
+      progress: 0,
+      paused: false,
+      speed: 1,
+      userAdjustedCamera: false,
+      trailGeo,
+      trailGlowGeo,
+      craftProxy,
+      headGlow,
+      lastEval: initEval,
+    };
+
+    applyAllLayerVisibility();
+    emitReplayTelemetry(true);
+  }
+
+  function setReplayPaused(paused) {
+    if (!activeReplay) return;
+    activeReplay.paused = Boolean(paused);
+    emitReplayTelemetry(true);
+  }
+
+  function setReplaySpeed(mult) {
+    if (!activeReplay) return;
+    activeReplay.speed = Math.max(0.25, Math.min(4, Number(mult) || 1));
+    emitReplayTelemetry(true);
+  }
+
+  function seekMissionReplay(u) {
+    if (!activeReplay) return;
+    activeReplay.progress = THREE.MathUtils.clamp(u, 0, 0.999);
+    activeReplay.lastEval = activeReplay.plan.evaluateAt(activeReplay.progress);
+    emitReplayTelemetry(true);
+  }
+
+  function restartMissionReplay() {
+    if (!activeReplay) return;
+    activeReplay.progress = 0;
+    activeReplay.paused = false;
+    activeReplay.userAdjustedCamera = false;
+    activeReplay.lastEval = activeReplay.plan.evaluateAt(0);
+    emitReplayTelemetry(true);
+  }
+
+  function setSimulationDate(dateOrNull) {
+    if (activeReplay) {
+      stopMissionReplay({ parkAtTarget: false });
+    }
+    if (!dateOrNull) {
+      isLiveClock = true;
+      simulationDate = new Date();
+    } else {
+      isLiveClock = false;
+      simulationDate = new Date(dateOrNull.getTime());
+    }
+    targetBodyPositions = computeSolarSystemPositions(simulationDate);
+    bodyLerpActive = true;
+    applyAllLayerVisibility();
+    if (selectedId && orbitRingEnabled) {
+      showOrbitRingForId(selectedId);
+    }
+  }
+
   function applyAllLayerVisibility() {
-    planetOrbitGroup.visible = layerVisibility.orbits;
+    const inReplay = Boolean(activeReplay);
+    const spotlight = activeReplay?.plan?.spotlightBodyIds || null;
+
+    planetOrbitGroup.visible = inReplay ? !activeReplay.plan.isEarthLaunch : layerVisibility.orbits;
     for (let i = 0; i < moonOrbitLines.length; i += 1) {
-      moonOrbitLines[i].visible = layerVisibility.orbits;
+      moonOrbitLines[i].visible = !inReplay && layerVisibility.orbits;
     }
     orbitRingEnabled = layerVisibility.orbits;
-    if (orbitRingEnabled && selectedId) {
+    if (!inReplay && orbitRingEnabled && selectedId) {
       if (!selectedOrbitLine) showOrbitRingForId(selectedId);
       if (selectedOrbitLine) selectedOrbitLine.visible = true;
     } else if (selectedOrbitLine) {
       selectedOrbitLine.visible = false;
     }
 
-    asteroidBeltsGroup.visible = layerVisibility.belts;
-    labelsGroup.visible = layerVisibility.labels;
+    asteroidBeltsGroup.visible = !inReplay && layerVisibility.belts;
+    solarHabitableZoneRing.visible = !inReplay && Boolean(layerVisibility.habitableZone);
+    labelsGroup.visible = !inReplay && layerVisibility.labels;
 
     syncEarthSatLod(elapsedSec, true);
-    updateMeteorVisibility();
+    if (inReplay) {
+      meteorStreamsGroup.visible = false;
+      neoGroup.visible = false;
+      entryMeteorsGroup.visible = false;
+      for (const c of comets) c.group.visible = false;
+    } else {
+      updateMeteorVisibility();
+    }
 
     for (const mission of ACTIVE_MISSIONS) {
       const mesh = probeMeshes.get(mission.id);
       if (mesh) {
+        const launched = isSpacecraftLaunchedAt(mission, simulationDate);
         mesh.visible =
+          !inReplay &&
+          launched &&
           layerVisibility.satellites &&
           (mission.id === currentFocusId ||
             mission.id === selectedId ||
@@ -1464,10 +1801,11 @@ export function createSpaceSceneEngine(container, callbacks) {
       if (body.category !== "moons") continue;
       const g = bodyGroups.get(body.id);
       if (g) {
-        g.visible =
-          body.id === currentFocusId ||
-          body.id === selectedId ||
-          isCategoryVisible("moons", earthSatFilterCategory);
+        g.visible = inReplay
+          ? Boolean(spotlight?.has(body.id))
+          : body.id === currentFocusId ||
+            body.id === selectedId ||
+            isCategoryVisible("moons", earthSatFilterCategory);
       }
     }
   }
@@ -2064,40 +2402,28 @@ export function createSpaceSceneEngine(container, callbacks) {
   }
 
   // === 9. SPACESHIP ORBITAL CAMERA & CINEMATIC FLIGHT CONTROLLER ===
-  let currentFocusId = "moon";
+  // Boot cleanly into an elevated 3/4 Solar System overview framing inner planets, Asteroid Belt, comets & outer orbits
+  let currentFocusId = "sun";
   let throttleMultiplier = 1.0;
   let isTrackingPaused = false;
 
   const orbitState = {
-    yaw: 0.65,
-    pitch: 0.24,
-    distance: 12.6,
-    targetYaw: 0.65,
-    targetPitch: 0.24,
-    targetDistance: 12.6,
+    yaw: 0.62,
+    pitch: 0.56,
+    distance: 1480,
+    targetYaw: 0.62,
+    targetPitch: 0.56,
+    targetDistance: 1480,
   };
-  const lookAtPoint = new THREE.Vector3();
-
-  // Start cleanly approaching the Moon with Earth gleaming in the background
-  {
-    const moonInfo = getTargetWorldInfo("moon");
-    const earthInfo = getTargetWorldInfo("earth");
-    if (moonInfo && earthInfo) {
-      lookAtPoint.copy(moonInfo.worldPos);
-      const awayDir = moonInfo.worldPos.clone().sub(earthInfo.worldPos).normalize();
-      orbitState.yaw = Math.atan2(awayDir.x, awayDir.z) + 0.38;
-      orbitState.targetYaw = orbitState.yaw;
-      orbitState.pitch = 0.2;
-      orbitState.targetPitch = 0.2;
-      orbitState.distance = moonInfo.viewDistance;
-      orbitState.targetDistance = moonInfo.viewDistance;
-    }
-  }
+  const lookAtPoint = new THREE.Vector3(0, 0, 0);
 
   let flight = null;
   let lastHudEmitMs = 0;
 
   function flyTo(targetId) {
+    if (activeReplay) {
+      stopMissionReplay({ parkAtTarget: false });
+    }
     const destInfo = getTargetWorldInfo(targetId);
     if (!destInfo) return;
 
@@ -2360,6 +2686,7 @@ export function createSpaceSceneEngine(container, callbacks) {
       totalMove += Math.hypot(dx, dy);
 
       if (!flight) {
+        if (activeReplay) activeReplay.userAdjustedCamera = true;
         orbitState.targetYaw -= dx * 0.0055;
         orbitState.targetPitch = Math.max(
           -1.42,
@@ -2410,6 +2737,9 @@ export function createSpaceSceneEngine(container, callbacks) {
   }
 
   function applyZoomFactor(factor) {
+    if (activeReplay) {
+      activeReplay.userAdjustedCamera = true;
+    }
     if (flight) {
       // Allow immediate manual zoom override even if mid-flight
       flight = null;
@@ -2493,19 +2823,46 @@ export function createSpaceSceneEngine(container, callbacks) {
     lastFrameMs = nowMs;
     elapsedSec += dtSec;
 
-    // 1. Animate Boiling Sun photosphere shader
+    // 1. Animate Boiling Sun photosphere shader, zodiacal gas & heliosphere
     if (sunShaderMat) {
       sunShaderMat.uniforms.uTime.value = elapsedSec;
     }
+    zodiacalGasVeil.material.uniforms.uTime.value = elapsedSec;
+    heliosphereEnvelope.material.uniforms.uTime.value = elapsedSec;
 
-    // 2. Refresh live ephemeris positions every 15s
-    if (nowMs - lastAstroRefreshMs > 15000) {
+    // 2. Refresh live ephemeris positions every 15s (when in LIVE mode) & smoothly glide when scrubbed
+    if (isLiveClock && !activeReplay && nowMs - lastAstroRefreshMs > 15000) {
       lastAstroRefreshMs = nowMs;
-      bodyPositions = computeSolarSystemPositions(new Date());
+      simulationDate = new Date();
+      targetBodyPositions = computeSolarSystemPositions(simulationDate);
+      bodyLerpActive = true;
+    }
+
+    if (bodyLerpActive) {
+      const alpha = Math.min(1, dtSec * 6.5);
+      let maxDelta = 0;
       for (const body of CELESTIAL_BODIES) {
+        const cur = bodyPositions.get(body.id);
+        const tgt = targetBodyPositions.get(body.id);
         const g = bodyGroups.get(body.id);
-        const p = bodyPositions.get(body.id);
-        if (g && p) g.position.set(p.scene[0], p.scene[1], p.scene[2]);
+        if (!cur || !tgt || !g) continue;
+        for (let k = 0; k < 3; k += 1) {
+          const d = tgt.scene[k] - cur.scene[k];
+          if (Math.abs(d) > maxDelta) maxDelta = Math.abs(d);
+          cur.scene[k] += d * alpha;
+          cur.au[k] += (tgt.au[k] - cur.au[k]) * alpha;
+        }
+        cur.distAu += (tgt.distAu - cur.distAu) * alpha;
+        g.position.set(cur.scene[0], cur.scene[1], cur.scene[2]);
+      }
+      if (maxDelta < 0.08) {
+        bodyPositions = targetBodyPositions;
+        bodyLerpActive = false;
+        for (const body of CELESTIAL_BODIES) {
+          const g = bodyGroups.get(body.id);
+          const p = bodyPositions.get(body.id);
+          if (g && p) g.position.set(p.scene[0], p.scene[1], p.scene[2]);
+        }
       }
     }
 
@@ -2528,6 +2885,7 @@ export function createSpaceSceneEngine(container, callbacks) {
     mainBeltMesh.rotation.y += 0.0018 * dtSec;
     mainBeltDustPoints.rotation.y += 0.0012 * dtSec;
     kuiperBeltMesh.rotation.y += 0.0004 * dtSec;
+    kuiperBeltParticles.rotation.y += 0.0003 * dtSec;
 
     // Scale photographic solar starburst smoothly with distance from the Sun
     if (sunStarburstSprite) {
@@ -2557,7 +2915,11 @@ export function createSpaceSceneEngine(container, callbacks) {
     };
 
     for (const c of comets) {
-      const ang = c.phase0 + (elapsedSec / c.periodSec) * Math.PI * 2;
+      const cfg = COMET_BY_ID.get(c.id);
+      const driftRad = isLiveClock ? (elapsedSec / c.periodSec) * 0.25 : 0;
+      const ang = cfg
+        ? computeCometTrueAnomalyAtDate(cfg, simulationDate, driftRad)
+        : c.phase0 + (elapsedSec / c.periodSec) * Math.PI * 2;
       evalCometPos(c, ang, tmpCometPos);
       evalCometPos(c, ang + 0.004, tmpCometNext);
       c.group.position.copy(tmpCometPos);
@@ -2689,10 +3051,80 @@ export function createSpaceSceneEngine(container, callbacks) {
       }
     }
 
-    // 7. Camera Flight Transit OR Free Orbital Tracking
+    // 7. Directed Mission Replay OR Camera Flight Transit OR Free Orbital Tracking
     let streakStrength = 0;
 
-    if (flight) {
+    if (activeReplay) {
+      if (!activeReplay.paused) {
+        activeReplay.progress = Math.min(
+          1,
+          activeReplay.progress + (dtSec * activeReplay.speed) / activeReplay.plan.durationSec
+        );
+      }
+
+      const st = activeReplay.plan.evaluateAt(activeReplay.progress);
+      activeReplay.lastEval = st;
+
+      // Advance glowing progressive trajectory trail locked exactly to Keplerian s(t_phys)
+      const totalPts = activeReplay.plan.sampledPoints.length;
+      const drawCount = Math.max(
+        2,
+        Math.min(
+          totalPts,
+          st.trailDrawCount ?? Math.floor(activeReplay.progress * totalPts) + 1
+        )
+      );
+      activeReplay.trailGeo.setDrawRange(0, drawCount);
+      activeReplay.trailGlowGeo.setDrawRange(0, drawCount);
+
+      // Position & orient spacecraft along velocity tangent, scaling cleanly for visibility
+      activeReplay.craftProxy.position.copy(st.position);
+      activeReplay.craftProxy.lookAt(
+        st.position.x + st.tangent.x * 10,
+        st.position.y + st.tangent.y * 10,
+        st.position.z + st.tangent.z * 10
+      );
+      const camDistProxy = camera.position.distanceTo(st.position);
+      const proxyScale = activeReplay.plan.isEarthLaunch
+        ? THREE.MathUtils.clamp(camDistProxy * 0.045, 0.7, 2.2)
+        : THREE.MathUtils.clamp(camDistProxy * 0.025, 1.0, 6.5);
+      activeReplay.craftProxy.scale.setScalar(proxyScale);
+      const glowPulse = 1 + Math.sin(elapsedSec * 7.0) * 0.14;
+      const gBase = activeReplay.plan.isEarthLaunch ? 1.45 : 3.8;
+      activeReplay.headGlow.scale.set(gBase * glowPulse, gBase * glowPulse, 1);
+
+      // Smooth camera choreography (user can freely drag/zoom without fighting the camera)
+      if (continuousZoomDir !== 0) {
+        orbitState.targetDistance = Math.max(
+          4,
+          Math.min(GLOBAL_MAX_DISTANCE, orbitState.targetDistance * Math.exp(continuousZoomDir * dtSec * 1.55))
+        );
+      }
+      if (!isDragging && !activeReplay.userAdjustedCamera) {
+        const choreoLerp = Math.min(1, dtSec * 2.4);
+        orbitState.targetDistance += (st.camDistance - orbitState.targetDistance) * choreoLerp;
+        orbitState.targetPitch += (st.camPitch - orbitState.targetPitch) * choreoLerp;
+        orbitState.targetYaw += 0.065 * dtSec;
+      }
+
+      const damp = Math.min(1, dtSec * 6.5);
+      orbitState.yaw += (orbitState.targetYaw - orbitState.yaw) * damp;
+      orbitState.pitch += (orbitState.targetPitch - orbitState.pitch) * damp;
+      orbitState.distance += (orbitState.targetDistance - orbitState.distance) * damp;
+
+      lookAtPoint.lerp(st.position, Math.min(1, dtSec * 6.0));
+      const ox = Math.sin(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
+      const oy = Math.sin(orbitState.pitch) * orbitState.distance;
+      const oz = Math.cos(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
+      camera.position.set(lookAtPoint.x + ox, lookAtPoint.y + oy, lookAtPoint.z + oz);
+      camera.lookAt(lookAtPoint);
+
+      emitReplayTelemetry(false);
+
+      if (activeReplay.progress >= 1 && !activeReplay.paused) {
+        stopMissionReplay({ parkAtTarget: true });
+      }
+    } else if (flight) {
       const duration = Math.max(0.8, flight.baseDurationSec / throttleMultiplier);
       flight.progress = Math.min(1, flight.progress + dtSec / duration);
 
@@ -2815,10 +3247,16 @@ export function createSpaceSceneEngine(container, callbacks) {
 
     streakMat.opacity = streakStrength * 0.4;
 
-    // 8. Gently dim observatory hairline orbit lines when zoomed close to a planet or spacecraft
+    // 8. Gently dim observatory hairline orbit lines (and apply Spotlight Isolation during Mission Replay)
     const orbitOpacity = THREE.MathUtils.clamp((orbitState.distance - 14) / 85, 0.05, 0.2);
+    const spotlightBodies = activeReplay?.plan?.spotlightBodyIds || null;
     for (let i = 0; i < planetOrbitLines.length; i += 1) {
-      planetOrbitLines[i].material.opacity = orbitOpacity;
+      const line = planetOrbitLines[i];
+      if (spotlightBodies) {
+        line.material.opacity = spotlightBodies.has(line.userData.bodyId) ? 0.26 : 0.025;
+      } else {
+        line.material.opacity = orbitOpacity;
+      }
     }
 
     // 9. Keep astrophotography backdrop centered on camera so stars & Milky Way never clip
@@ -2916,15 +3354,17 @@ export function createSpaceSceneEngine(container, callbacks) {
   rafId = window.requestAnimationFrame(loop);
 
   function zoomToOverview() {
+    if (activeReplay) stopMissionReplay({ parkAtTarget: false });
     flight = null;
     currentFocusId = "sun";
+    orbitState.targetYaw = 0.62;
     orbitState.targetPitch = 0.56;
-    orbitState.targetDistance = 1280;
+    orbitState.targetDistance = 1480;
     isTrackingPaused = false;
     onFlightUpdate?.({
       inFlight: false,
       originName: "Solar System",
-      destName: "Sun",
+      destName: "Solar System",
       destId: "sun",
       speedKms: 0,
       remainingKm: 0,
@@ -2946,10 +3386,18 @@ export function createSpaceSceneEngine(container, callbacks) {
     setNearEarthAsteroids,
     selectObjectById,
     setOrbitRingVisible,
+    setSimulationDate,
+    startMissionReplay,
+    setReplayPaused,
+    setReplaySpeed,
+    seekMissionReplay,
+    restartMissionReplay,
+    stopMissionReplay,
     getLiveTelemetry,
     getFocusId: () => currentFocusId,
     dispose() {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      clearReplayVisuals();
       domEl.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
@@ -2957,6 +3405,16 @@ export function createSpaceSceneEngine(container, callbacks) {
       domEl.removeEventListener("wheel", handleWheel);
       window.removeEventListener("resize", handleResize);
       clearSelectedOrbitRing();
+      kuiperBeltParticles.geometry.dispose();
+      kuiperBeltParticles.material.dispose();
+      oortCloudParticles.geometry.dispose();
+      oortCloudParticles.material.dispose();
+      zodiacalGasVeil.group.traverse((n) => {
+        if (n.geometry) n.geometry.dispose();
+      });
+      zodiacalGasVeil.material.dispose();
+      heliosphereEnvelope.mesh.geometry.dispose();
+      heliosphereEnvelope.material.dispose();
       selectionBorderTex.dispose();
       selectionShadowMat.dispose();
       for (let i = 0; i < labelEntries.length; i += 1) {
@@ -2965,9 +3423,52 @@ export function createSpaceSceneEngine(container, callbacks) {
       }
       disposeEarthCloudMeshes();
       clearNeoMeshes();
+      // Full GPU scene cleanup + forceContextLoss so Solar System never leaks WebGL contexts into CesiumJS
+      const disposedTex = new Set();
+      scene.traverse((node) => {
+        if (node.geometry && typeof node.geometry.dispose === "function") {
+          node.geometry.dispose();
+        }
+        const mats = Array.isArray(node.material)
+          ? node.material
+          : node.material
+            ? [node.material]
+            : [];
+        for (const mat of mats) {
+          for (const key of [
+            "map",
+            "bumpMap",
+            "normalMap",
+            "roughnessMap",
+            "metalnessMap",
+            "emissiveMap",
+            "alphaMap",
+          ]) {
+            const t = mat[key];
+            if (t && !disposedTex.has(t) && typeof t.dispose === "function") {
+              disposedTex.add(t);
+              t.dispose();
+            }
+          }
+          if (mat.uniforms) {
+            for (const u of Object.values(mat.uniforms)) {
+              const v = u?.value;
+              if (v?.isTexture && !disposedTex.has(v)) {
+                disposedTex.add(v);
+                v.dispose();
+              }
+            }
+          }
+          if (typeof mat.dispose === "function") mat.dispose();
+        }
+      });
       envRt.dispose();
+      bloomPass.dispose();
+      composer.renderTarget1?.dispose();
+      composer.renderTarget2?.dispose();
       composer.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       if (domEl.parentNode === container) {
         container.removeChild(domEl);
       }

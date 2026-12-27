@@ -3,7 +3,10 @@ import {
   ArrowLeft,
   ChevronUp,
   Crosshair,
+  Globe2,
+  Leaf,
   Navigation,
+  Play,
   X,
 } from "lucide-react";
 import {
@@ -20,40 +23,77 @@ import {
   buildEarthObjectDossier,
 } from "../utils/spaceDossiers";
 
-// Pure frameless Chicxulub-style legibility over starfield without any dark box slab
-const TEXT_LEGIBILITY_SHADOW = {
-  textShadow: "0 1px 10px rgba(0, 0, 0, 0.95), 0 0 14px rgba(210, 240, 255, 0.25)",
-};
-
-const SCROLL_FADE_MASK = {
-  maskImage: "linear-gradient(to bottom, #000 0%, #000 88%, transparent 100%)",
-  WebkitMaskImage:
-    "linear-gradient(to bottom, #000 0%, #000 88%, transparent 100%)",
-};
-
-const PRIMARY_CTA_GLOW = {
-  boxShadow: "0 0 24px rgba(220, 242, 255, 0.38), 0 4px 16px rgba(0, 0, 0, 0.55)",
-};
-
-function getCategoryLabel(obj, dossier) {
-  if (obj.subKind === "meteor-shower") return "METEOR SHOWER";
-  if (obj.subKind === "neo") return "NEO ASTEROID";
-  if (obj.subKind === "comet") return "COMET";
-  if (dossier?.categoryLabel) return dossier.categoryLabel;
-  switch (obj.category) {
-    case "planet":
-      return "PLANET";
-    case "moons":
-      return "MOON";
-    case "stations":
-      return "STATION";
-    case "probes":
-      return "PROBE";
-    case "debris":
-      return "DEBRIS";
-    default:
-      return "SATELLITE";
+function getCategoryStyle(obj, dossier) {
+  if (obj.subKind === "meteor-shower") {
+    return {
+      label: "METEOR SHOWER",
+      pill: "border-amber-400/35 bg-amber-500/15 text-amber-200",
+    };
   }
+  if (obj.subKind === "neo") {
+    return {
+      label: "NEO ASTEROID",
+      pill: obj.isPha
+        ? "border-rose-400/40 bg-rose-500/15 text-rose-200"
+        : "border-amber-400/35 bg-amber-500/15 text-amber-200",
+    };
+  }
+  if (obj.subKind === "comet") {
+    return {
+      label: "COMET",
+      pill: "border-cyan-400/35 bg-cyan-500/15 text-cyan-200",
+    };
+  }
+  const label =
+    dossier?.categoryLabel ||
+    (obj.category === "planet"
+      ? "PLANET"
+      : obj.category === "moons"
+        ? "MOON"
+        : obj.category === "stations"
+          ? "STATION"
+          : obj.category === "probes"
+            ? "PROBE"
+            : obj.category === "debris"
+              ? "DEBRIS"
+              : obj.category === "star"
+                ? "STAR"
+                : "SATELLITE");
+
+  if (obj.category === "debris") {
+    return {
+      label,
+      pill: "border-rose-400/35 bg-rose-500/15 text-rose-200",
+    };
+  }
+  if (obj.category === "stations") {
+    return {
+      label,
+      pill: "border-emerald-400/35 bg-emerald-500/15 text-emerald-200",
+    };
+  }
+  if (obj.category === "probes") {
+    return {
+      label,
+      pill: "border-sky-400/35 bg-sky-500/15 text-sky-200",
+    };
+  }
+  if (obj.category === "star") {
+    return {
+      label,
+      pill: "border-amber-400/35 bg-amber-500/15 text-amber-200",
+    };
+  }
+  if (obj.category === "planet" || obj.category === "moons") {
+    return {
+      label,
+      pill: "border-indigo-400/35 bg-indigo-500/15 text-indigo-200",
+    };
+  }
+  return {
+    label,
+    pill: "border-sky-400/30 bg-sky-500/15 text-sky-200",
+  };
 }
 
 function formatLiveDistEarth(km) {
@@ -88,64 +128,52 @@ function formatPeriodMinutes(mins) {
 
 function SectionHeading({ title }) {
   return (
-    <div className="mb-2.5 flex items-center gap-2">
-      <h3
-        style={TEXT_LEGIBILITY_SHADOW}
-        className="doc-font text-[9.5px] font-bold tracking-[0.2em] text-white/75 uppercase"
-      >
+    <div className="mb-2 flex items-center gap-2">
+      <h3 className="font-mono text-[10px] font-semibold tracking-[0.14em] text-slate-400 uppercase">
         {title}
       </h3>
-      <span className="h-[1px] flex-1 bg-white/20" />
+      <span className="h-px flex-1 bg-white/10" />
     </div>
   );
 }
 
-function SpecRow({ label, value, mono = false }) {
+function SpecCard({ label, value, mono = false, fullWidth = false }) {
   if (value === null || value === undefined || value === "") return null;
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b border-white/12 py-1.5 last:border-b-0">
-      <span
-        style={TEXT_LEGIBILITY_SHADOW}
-        className="shrink-0 font-mono text-[9.5px] tracking-[0.14em] text-white/55 uppercase"
-      >
+    <div
+      className={`min-w-0 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 ${
+        fullWidth ? "col-span-2" : ""
+      }`}
+    >
+      <p className="font-mono text-[9px] font-medium tracking-[0.12em] text-slate-400 uppercase">
         {label}
-      </span>
-      <span
-        style={TEXT_LEGIBILITY_SHADOW}
-        className={`text-right text-[11.5px] font-semibold leading-snug text-slate-50 ${
+      </p>
+      <p
+        className={`mt-0.5 break-words text-[11.5px] font-semibold leading-snug text-slate-100 ${
           mono ? "font-mono tabular-nums" : ""
         }`}
       >
         {value}
-      </span>
+      </p>
     </div>
   );
 }
 
-function SpecGrid({ items }) {
+function SpecCardGrid({ items }) {
   const valid = items.filter(
     (item) => item.value !== null && item.value !== undefined && item.value !== ""
   );
   if (valid.length === 0) return null;
   return (
-    <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
+    <div className="grid grid-cols-2 gap-2">
       {valid.map((item) => (
-        <div key={item.label} className="min-w-0 border-l border-white/25 pl-2.5">
-          <p
-            style={TEXT_LEGIBILITY_SHADOW}
-            className="font-mono text-[8.5px] tracking-[0.15em] text-white/55 uppercase"
-          >
-            {item.label}
-          </p>
-          <p
-            style={TEXT_LEGIBILITY_SHADOW}
-            className={`mt-0.5 text-[11.5px] font-bold leading-snug text-slate-50 ${
-              item.mono ? "font-mono tabular-nums" : ""
-            }`}
-          >
-            {item.value}
-          </p>
-        </div>
+        <SpecCard
+          key={item.label}
+          label={item.label}
+          value={item.value}
+          mono={item.mono}
+          fullWidth={item.fullWidth}
+        />
       ))}
     </div>
   );
@@ -156,8 +184,11 @@ function SpaceObjectInspector({
   telemetry,
   focusBodyName,
   isInOrbit = false,
+  isReplaying = false,
   onFlyTo,
+  onReplayMission,
   onSelectMoonOrParent,
+  onNavigateRoute,
   onClose,
   onCollapse,
 }) {
@@ -181,7 +212,7 @@ function SpaceObjectInspector({
       : null;
 
   const showerActivity = isMeteorShower ? getMeteorShowerActivity(obj) : null;
-  const categoryLabel = getCategoryLabel(obj, celestialDossier || cometDossier);
+  const categoryStyle = getCategoryStyle(obj, celestialDossier || cometDossier);
 
   const designation =
     celestialDossier?.designation ||
@@ -213,238 +244,296 @@ function SpaceObjectInspector({
             ? "ACTIVE COMA"
             : craftDossier?.status?.split(" · ")[0] || "OPERATIONAL";
 
+  const statusBadgeClass = isDebris
+    ? "border-rose-400/35 bg-rose-500/15 text-rose-200"
+    : isNeo && obj.isPha
+      ? "border-amber-400/35 bg-amber-500/15 text-amber-200"
+      : isMeteorShower && !showerActivity?.isActive
+        ? "border-white/15 bg-white/[0.06] text-slate-300"
+        : "border-emerald-400/35 bg-emerald-500/15 text-emerald-200";
+
   const statusDotClass = isDebris
     ? "bg-rose-400"
     : isNeo && obj.isPha
       ? "bg-amber-300"
       : isMeteorShower && !showerActivity?.isActive
-        ? "bg-white/55"
+        ? "bg-slate-400"
         : "bg-emerald-400";
 
   const canJumpParent = obj.parentId && BODY_BY_ID.has(obj.parentId);
 
   return (
-    <aside className="pointer-events-auto relative flex min-h-0 flex-1 flex-col bg-transparent px-4 py-3.5 text-slate-50">
-      {/* Ultra-subtle radial legibility veil strictly behind text (no visible box edge or wall!) */}
-      <div
-        aria-hidden="true"
-        style={{
-          background:
-            "radial-gradient(ellipse at 60% 45%, rgba(2, 5, 12, 0.52) 0%, rgba(2, 5, 12, 0.24) 68%, transparent 100%)",
-        }}
-        className="pointer-events-none absolute -inset-2 -z-10"
-      />
-
-      {/* Exact Prehistoric Chicxulub 1px Crisp Glowing White Outer Corner L-Brackets */}
-      <span className="doc-bracket-glow pointer-events-none absolute top-0 left-0 h-3.5 w-3.5 border-t border-l border-slate-50/95" />
-      <span className="doc-bracket-glow pointer-events-none absolute top-0 right-0 h-3.5 w-3.5 border-t border-r border-slate-50/95" />
-      <span className="doc-bracket-glow pointer-events-none absolute bottom-0 left-0 h-3.5 w-3.5 border-b border-l border-slate-50/95" />
-      <span className="doc-bracket-glow pointer-events-none absolute right-0 bottom-0 h-3.5 w-3.5 border-r border-b border-slate-50/95" />
-
-      {/* === STICKY TOP HEADER BLOCK (ALWAYS ACCESSIBLE WHILE SCROLLING) === */}
-      <div className="shrink-0 pb-3">
-        {/* Top Utility Bar + Exact Chicxulub Top-Right Hairline & 5 Micro-Blocks */}
-        <div className="mb-2 flex items-center justify-between gap-2">
+    <aside className="pointer-events-auto flex min-h-0 flex-1 flex-col rounded-2xl border border-white/10 bg-[#070b14]/88 p-4 text-slate-100 shadow-2xl backdrop-blur-xl">
+      {/* === STICKY HEADER: Back Pill, Window Actions, Badges, Full Wrapping Title, FLY TO === */}
+      <div className="shrink-0 border-b border-white/10 pb-3.5">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onClose}
-            style={TEXT_LEGIBILITY_SHADOW}
-            className="inline-flex items-center gap-1.5 border border-white/25 bg-transparent px-2 py-0.5 font-mono text-[10px] font-semibold tracking-[0.12em] text-white/85 uppercase transition-colors hover:border-white hover:bg-white/10 hover:text-white"
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-sky-100 transition-all duration-150 ease-out hover:border-sky-400/65 hover:bg-sky-500/20 hover:text-white hover:shadow-[0_0_12px_rgba(56,189,248,0.28)] active:scale-[0.97]"
           >
-            <ArrowLeft size={11} />
-            <span className="max-w-[120px] truncate">{focusBodyName}</span>
+            <ArrowLeft size={11} className="shrink-0" />
+            <span className="truncate">{focusBodyName}</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            <div className="doc-bracket-glow hidden items-center gap-1.5 sm:flex">
-              <span className="h-[1px] w-10 bg-slate-50/80" />
-              <div className="flex items-center gap-0.5">
-                <span className="h-1 w-1 bg-slate-50/95" />
-                <span className="h-1 w-1 bg-slate-50/95" />
-                <span className="h-1 w-1 bg-slate-50/95" />
-                <span className="h-1 w-1 bg-slate-50/95" />
-                <span className="h-1 w-1 bg-slate-50/70" />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={onCollapse}
-                aria-label="Shrink object inspector"
-                title="Minimize"
-                className="border border-white/20 bg-transparent p-1 text-white/75 transition-colors hover:border-white hover:bg-white/10 hover:text-white"
-              >
-                <ChevronUp size={12} />
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close object inspector"
-                title="Close"
-                className="border border-white/20 bg-transparent p-1 text-white/75 transition-colors hover:border-white hover:bg-white/10 hover:text-white"
-              >
-                <X size={12} />
-              </button>
-            </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onCollapse}
+              aria-label="Shrink object inspector"
+              title="Minimize panel"
+              className="cursor-pointer rounded-xl border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <ChevronUp size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close object inspector"
+              title="Close inspector"
+              className="cursor-pointer rounded-xl border border-white/10 bg-white/[0.05] p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <X size={13} />
+            </button>
           </div>
         </div>
 
-        {/* Clean Single-Line Status Metadata (Tiny 6px Dot + Monochrome Text) */}
-        <div
-          style={TEXT_LEGIBILITY_SHADOW}
-          className="flex items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.16em] text-white/75 uppercase"
-        >
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-          <span>{categoryLabel}</span>
-          <span className="text-white/35">·</span>
-          <span className="truncate text-white">{liveStatus}</span>
-        </div>
-
-        {/* Exact Prehistoric Chicxulub Glowing Uppercase Title + Short Left Underline */}
-        <h2 className="doc-font doc-glow mt-1 truncate text-lg font-extrabold tracking-[0.11em] uppercase">
-          {obj.name}
-        </h2>
-        <div className="doc-bracket-glow mt-1.5 h-[1.5px] w-12 bg-slate-50/95" />
-
-        {/* Muted Designation & Orbiting Parent Line */}
-        <p
-          style={TEXT_LEGIBILITY_SHADOW}
-          className="mt-2 truncate font-mono text-[10px] tracking-[0.08em] text-white/65"
-        >
-          {designation && <span>{designation}</span>}
-          {designation && obj.orbitingBody && <span className="mx-1.5 text-white/35">·</span>}
-          {obj.orbitingBody && (
-            <span>
-              Orbiting{" "}
-              {canJumpParent ? (
-                <button
-                  type="button"
-                  onClick={() => onSelectMoonOrParent(obj.parentId)}
-                  className="text-white underline decoration-white/40 underline-offset-2 transition-colors hover:decoration-white"
-                >
-                  {obj.orbitingBody}
-                </button>
-              ) : (
-                <span className="text-white/90">{obj.orbitingBody}</span>
-              )}
+        {/* Category + Operational Status + Habitable Zone Pills */}
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          <span
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider uppercase ${categoryStyle.pill}`}
+          >
+            {categoryStyle.label}
+          </span>
+          {(obj.id === "earth" || obj.id === "sun") && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-emerald-200 uppercase">
+              <Leaf size={10} className="shrink-0 text-emerald-300" />
+              <span>{obj.id === "earth" ? "HABITABLE ZONE" : "HZ: 0.95–1.67 AU"}</span>
             </span>
           )}
-        </p>
+          {liveStatus && (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider uppercase ${statusBadgeClass}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
+              <span>{liveStatus}</span>
+            </span>
+          )}
+        </div>
 
-        {/* Prominent High-Contrast Solid White Primary CTA: FLY TO (Sticky) */}
-        <button
-          type="button"
-          onClick={() => onFlyTo(obj.id)}
-          style={isInOrbit ? undefined : PRIMARY_CTA_GLOW}
-          className={`doc-font mt-3 flex w-full items-center justify-center gap-2 px-3.5 py-2.5 text-[11px] font-extrabold tracking-[0.14em] uppercase transition-all ${
-            isInOrbit
-              ? "border border-white/85 bg-white/10 text-white hover:bg-white hover:text-[#070b14]"
-              : "bg-white text-[#070b14] hover:bg-white/90 active:scale-[0.99]"
-          }`}
-        >
-          {isInOrbit ? (
+        {/* Clean Sans-Serif Wrapping Title (Never Truncates Long Mission Names) */}
+        <h2 className="break-words text-base font-bold leading-snug tracking-tight text-white">
+          {obj.name}
+        </h2>
+
+        {/* Designation & Orbiting Parent Line */}
+        {(designation || obj.orbitingBody) && (
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-400">
+            {designation && <span className="font-mono text-[10.5px] text-slate-300">{designation}</span>}
+            {designation && obj.orbitingBody && <span className="text-slate-600">·</span>}
+            {obj.orbitingBody && (
+              <span>
+                Orbiting{" "}
+                {canJumpParent ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectMoonOrParent(obj.parentId)}
+                    className="cursor-pointer font-medium text-sky-300 underline decoration-sky-400/40 underline-offset-2 transition-colors hover:text-sky-200 hover:decoration-sky-300"
+                  >
+                    {obj.orbitingBody}
+                  </button>
+                ) : (
+                  <span className="font-medium text-slate-200">{obj.orbitingBody}</span>
+                )}
+              </span>
+            )}
+          </p>
+        )}
+
+        {/* Primary Actions: FLY TO / IN ORBIT + Earth Full-Scale Navigation */}
+        <div className="mt-3 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => onFlyTo(obj.id)}
+            className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2.5 text-[11px] font-semibold tracking-wider text-sky-100 uppercase transition-all duration-150 ease-out hover:border-sky-400/70 hover:bg-sky-500/25 hover:text-white hover:shadow-[0_0_14px_rgba(56,189,248,0.35)] active:scale-[0.98]"
+          >
+            {isInOrbit ? (
+              <>
+                <Crosshair size={13} className="shrink-0 text-sky-300" />
+                <span>IN ORBIT · RE-CENTER</span>
+              </>
+            ) : (
+              <>
+                <Navigation size={13} className="shrink-0 text-sky-300" />
+                <span className="break-words text-center leading-tight">
+                  FLY TO {obj.name}
+                </span>
+              </>
+            )}
+          </button>
+
+          {isCraft && onReplayMission && (
+            <button
+              type="button"
+              onClick={() => onReplayMission(obj)}
+              className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-[11px] font-semibold tracking-wider uppercase transition-all duration-150 ease-out active:scale-[0.98] ${
+                isReplaying
+                  ? "border-amber-300/70 bg-amber-500/20 text-amber-50 shadow-[0_0_16px_rgba(251,191,36,0.28)]"
+                  : "border-amber-400/40 bg-amber-500/12 text-amber-100 hover:border-amber-300/75 hover:bg-amber-500/22 hover:text-white hover:shadow-[0_0_14px_rgba(251,191,36,0.32)]"
+              }`}
+            >
+              <Play size={12} className="shrink-0 fill-current text-amber-300" />
+              <span>{isReplaying ? "REPLAYING TRAJECTORY..." : "REPLAY MISSION"}</span>
+            </button>
+          )}
+
+          {obj.id === "earth" && onNavigateRoute && (
             <>
-              <Crosshair size={13} />
-              <span>IN ORBIT · RE-CENTER</span>
-            </>
-          ) : (
-            <>
-              <Navigation size={13} />
-              <span className="truncate">FLY TO {obj.name}</span>
+              <button
+                type="button"
+                onClick={() => onNavigateRoute("/explorer/modern")}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-2.5 text-[11px] font-semibold tracking-wider text-emerald-50 uppercase shadow-[0_0_14px_rgba(16,185,129,0.18)] transition-all duration-150 ease-out hover:border-emerald-300/80 hover:bg-emerald-500/25 hover:text-white hover:shadow-[0_0_18px_rgba(16,185,129,0.35)] active:scale-[0.98]"
+              >
+                <Globe2 size={13} className="shrink-0 text-emerald-300" />
+                <span>OPEN MODERN EARTH</span>
+              </button>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { label: "Ancient", path: "/explorer/ancient" },
+                  { label: "Prehistoric", path: "/explorer/prehistoric" },
+                  { label: "Atmosphere", path: "/atmosphere/air-quality" },
+                ].map((link) => (
+                  <button
+                    key={link.path}
+                    type="button"
+                    onClick={() => onNavigateRoute(link.path)}
+                    className="cursor-pointer rounded-xl border border-white/12 bg-white/[0.05] px-2 py-1.5 text-center font-mono text-[9.5px] font-semibold tracking-wider text-slate-200 uppercase transition-all duration-150 ease-out hover:border-sky-400/65 hover:bg-sky-500/20 hover:text-white hover:shadow-[0_0_10px_rgba(56,189,248,0.28)] active:scale-[0.97]"
+                  >
+                    {link.label}
+                  </button>
+                ))}
+              </div>
             </>
           )}
-        </button>
+        </div>
       </div>
 
-      {/* === SCROLLABLE SPECIFICATION BODY (TRUE TRANSPARENT ALPHA MASK FADE) === */}
-      <div
-        style={SCROLL_FADE_MASK}
-        className="sidebar-scroll min-h-0 flex-1 space-y-5 overflow-y-auto pr-1 pb-8"
-      >
-        {/* LIVE TELEMETRY STRIP (2x2 Hairline Cross Grid, Tabular Nums, Zero Box Clutter) */}
-        <div className="grid grid-cols-2 border-y border-white/25">
-          <div className="border-r border-b border-white/15 py-2 pr-3">
-            <p
-              style={TEXT_LEGIBILITY_SHADOW}
-              className="font-mono text-[8.5px] tracking-[0.16em] text-white/55 uppercase"
-            >
-              Dist. Earth
-            </p>
-            <p className="doc-glow mt-0.5 font-mono text-xs font-bold tabular-nums">
-              {formatLiveDistEarth(telemetry?.distEarthKm)}
-            </p>
+      {/* === SCROLLABLE DOSSIER BODY === */}
+      <div className="sidebar-scroll mt-3.5 min-h-0 flex-1 space-y-4 overflow-y-auto pr-1 pb-4">
+        {/* LIVE TELEMETRY BOX */}
+        <div className="rounded-xl border border-sky-400/20 bg-sky-500/[0.06] p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-[9.5px] font-semibold tracking-[0.14em] text-sky-300 uppercase">
+              Live Telemetry
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[9px] text-emerald-300">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+              REAL-TIME
+            </span>
           </div>
-          <div className="border-b border-white/15 py-2 pl-3">
-            <p
-              style={TEXT_LEGIBILITY_SHADOW}
-              className="font-mono text-[8.5px] tracking-[0.16em] text-white/55 uppercase"
-            >
-              Dist. Sun
-            </p>
-            <p className="doc-glow mt-0.5 font-mono text-xs font-bold tabular-nums">
-              {formatLiveDistSun(telemetry?.distSunAu)}
-            </p>
-          </div>
-          <div className="border-r border-white/15 py-2 pr-3">
-            <p
-              style={TEXT_LEGIBILITY_SHADOW}
-              className="font-mono text-[8.5px] tracking-[0.16em] text-white/55 uppercase"
-            >
-              {isMeteorShower ? "Entry Speed" : "Velocity"}
-            </p>
-            <p className="doc-glow mt-0.5 font-mono text-xs font-bold tabular-nums">
-              {Number.isFinite(telemetry?.velocityKms)
-                ? `${telemetry.velocityKms} km/s`
-                : `${obj.orbitalVelocityKms || 0} km/s`}
-            </p>
-          </div>
-          <div className="py-2 pl-3">
-            <p
-              style={TEXT_LEGIBILITY_SHADOW}
-              className="font-mono text-[8.5px] tracking-[0.16em] text-white/55 uppercase"
-            >
-              {liveAltFormatted
-                ? isCelestial
-                  ? "Orbit Radius"
-                  : "Altitude"
-                : "Sector"}
-            </p>
-            <p className="doc-glow mt-0.5 truncate font-mono text-xs font-bold tabular-nums">
-              {liveAltFormatted || obj.orbitingBody}
-            </p>
+
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+            <div>
+              <p className="font-mono text-[9px] tracking-wider text-slate-400 uppercase">
+                Dist. Earth
+              </p>
+              <p className="mt-0.5 font-mono text-xs font-bold tabular-nums text-white">
+                {formatLiveDistEarth(telemetry?.distEarthKm)}
+              </p>
+            </div>
+            <div>
+              <p className="font-mono text-[9px] tracking-wider text-slate-400 uppercase">
+                Dist. Sun
+              </p>
+              <p className="mt-0.5 font-mono text-xs font-bold tabular-nums text-white">
+                {formatLiveDistSun(telemetry?.distSunAu)}
+              </p>
+            </div>
+            <div>
+              <p className="font-mono text-[9px] tracking-wider text-slate-400 uppercase">
+                {isMeteorShower ? "Entry Speed" : "Velocity"}
+              </p>
+              <p className="mt-0.5 font-mono text-xs font-bold tabular-nums text-white">
+                {Number.isFinite(telemetry?.velocityKms)
+                  ? `${telemetry.velocityKms} km/s`
+                  : `${obj.orbitalVelocityKms || 0} km/s`}
+              </p>
+            </div>
+            <div className="min-w-0">
+              <p className="font-mono text-[9px] tracking-wider text-slate-400 uppercase">
+                {liveAltFormatted
+                  ? isCelestial
+                    ? "Orbit Radius"
+                    : "Altitude"
+                  : "Sector"}
+              </p>
+              <p className="mt-0.5 truncate font-mono text-xs font-bold tabular-nums text-white">
+                {liveAltFormatted || obj.orbitingBody}
+              </p>
+            </div>
           </div>
         </div>
+
+        {/* HABITABLE ZONE ("GREEN BELT") TELEMETRY NOTE FOR EARTH & SUN (1:1 Parity with Outer Space) */}
+        {(obj.id === "earth" || obj.id === "sun") && (
+          <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.07] p-3">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[9.5px] font-semibold tracking-[0.14em] text-emerald-300 uppercase">
+                <Leaf size={11} />
+                Habitable Zone (Green Belt)
+              </span>
+              <span className="font-mono text-[9px] text-emerald-200/80">KOPPARAPU</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div>
+                <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
+                  Optimistic Belt
+                </p>
+                <p className="mt-0.5 font-mono font-semibold text-emerald-100">
+                  0.95 – 1.67 AU
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
+                  Conservative Core
+                </p>
+                <p className="mt-0.5 font-mono font-semibold text-emerald-100">
+                  0.99 – 1.67 AU
+                </p>
+              </div>
+            </div>
+            {obj.id === "earth" && (
+              <p className="mt-2 font-mono text-[9.5px] text-emerald-200/85">
+                Earth orbits at 1.00 AU — directly inside Sol&rsquo;s temperate liquid-water belt.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* === A. SUN / PLANETS / DWARF PLANETS / MOONS === */}
         {isCelestial && celestialDossier && (
           <>
             <section>
               <SectionHeading title="Overview" />
-              <p
-                style={TEXT_LEGIBILITY_SHADOW}
-                className="text-[12px] leading-relaxed text-white/90"
-              >
+              <p className="text-[12px] leading-relaxed text-slate-300">
                 {celestialDossier.summary}
               </p>
 
               {celestialDossier.atmosphere?.length > 0 && (
-                <div className="mt-3.5 border-t border-white/15 pt-3">
-                  <p
-                    style={TEXT_LEGIBILITY_SHADOW}
-                    className="mb-2 font-mono text-[9px] tracking-[0.15em] text-white/55 uppercase"
-                  >
+                <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
+                  <p className="mb-2 font-mono text-[9.5px] tracking-[0.12em] text-slate-400 uppercase">
                     Atmosphere Composition
                   </p>
-                  <div className="mb-2 flex h-[3px] w-full overflow-hidden bg-white/15">
+                  <div className="mb-2 flex h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                     {celestialDossier.atmosphere.map((g, idx) => (
                       <div
                         key={g.gas}
                         style={{
                           width: `${Math.max(4, g.pct)}%`,
-                          opacity: Math.max(0.28, 1 - idx * 0.25),
+                          opacity: Math.max(0.32, 1 - idx * 0.22),
                         }}
-                        className="bg-white"
+                        className="bg-sky-400"
                         title={`${g.label}: ${g.pct}%`}
                       />
                     ))}
@@ -453,11 +542,10 @@ function SpaceObjectInspector({
                     {celestialDossier.atmosphere.map((g) => (
                       <span
                         key={g.gas}
-                        style={TEXT_LEGIBILITY_SHADOW}
-                        className="inline-flex items-center gap-1 border border-white/25 bg-transparent px-2 py-0.5 font-mono text-[9.5px] text-white/90"
+                        className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[9.5px] text-slate-200"
                       >
-                        <span className="font-bold text-white">{g.gas}</span>
-                        <span className="text-white/60">
+                        <span className="font-bold text-sky-200">{g.gas}</span>
+                        <span className="text-slate-400">
                           {g.pct < 100 ? `${g.pct}%` : g.label}
                         </span>
                       </span>
@@ -467,18 +555,12 @@ function SpaceObjectInspector({
               )}
 
               {(childMoons.length > 0 || celestialDossier.knownMoonCount) && (
-                <div className="mt-3.5 border-t border-white/15 pt-3">
+                <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <p
-                      style={TEXT_LEGIBILITY_SHADOW}
-                      className="font-mono text-[9px] tracking-[0.15em] text-white/55 uppercase"
-                    >
+                    <p className="font-mono text-[9.5px] tracking-[0.12em] text-slate-400 uppercase">
                       Natural Moons
                     </p>
-                    <span
-                      style={TEXT_LEGIBILITY_SHADOW}
-                      className="font-mono text-[9.5px] text-white/75"
-                    >
+                    <span className="font-mono text-[10px] text-slate-300">
                       {celestialDossier.knownMoonCount}
                     </span>
                   </div>
@@ -489,8 +571,7 @@ function SpaceObjectInspector({
                           key={m.id}
                           type="button"
                           onClick={() => onSelectMoonOrParent(m.id)}
-                          style={TEXT_LEGIBILITY_SHADOW}
-                          className="border border-white/30 bg-transparent px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white transition-colors hover:border-white hover:bg-white hover:text-[#070b14]"
+                          className="cursor-pointer rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-0.5 font-mono text-[10px] font-medium text-sky-100 transition-all duration-150 hover:border-sky-400/60 hover:bg-sky-500/20 hover:text-white"
                         >
                           {m.name}
                         </button>
@@ -503,7 +584,7 @@ function SpaceObjectInspector({
 
             <section>
               <SectionHeading title="Orbital Mechanics" />
-              <SpecGrid
+              <SpecCardGrid
                 items={[
                   { label: "Orbital Period", value: celestialDossier.orbitalPeriod },
                   { label: "Rotation (Day)", value: celestialDossier.rotationPeriod },
@@ -519,7 +600,7 @@ function SpaceObjectInspector({
 
             <section>
               <SectionHeading title="Physical Specs" />
-              <SpecGrid
+              <SpecCardGrid
                 items={[
                   {
                     label: "Diameter · Radius",
@@ -540,13 +621,10 @@ function SpaceObjectInspector({
             {celestialDossier.highlights?.length > 0 && (
               <section>
                 <SectionHeading title="Geological Highlights" />
-                <ul
-                  style={TEXT_LEGIBILITY_SHADOW}
-                  className="space-y-1.5 text-[11.5px] leading-relaxed text-white/85"
-                >
+                <ul className="space-y-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-[11.5px] leading-relaxed text-slate-300">
                   {celestialDossier.highlights.map((h) => (
                     <li key={h} className="flex items-start gap-2">
-                      <span className="mt-1.5 h-1 w-1 shrink-0 bg-white/90" />
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/80" />
                       <span>{h}</span>
                     </li>
                   ))}
@@ -561,23 +639,30 @@ function SpaceObjectInspector({
           <>
             <section>
               <SectionHeading title="Mission Overview" />
-              <p
-                style={TEXT_LEGIBILITY_SHADOW}
-                className="mb-3 text-[12px] leading-relaxed text-white/90"
-              >
+              <p className="mb-2.5 text-[12px] leading-relaxed text-slate-300">
                 {craftDossier.missionPurpose || obj.description}
               </p>
-              <div className="border-t border-white/15 pt-1">
-                <SpecRow label="Agency" value={obj.agency} />
-                <SpecRow label="Launch Date" value={craftDossier.launchDate} />
-                <SpecRow label="Launch Vehicle" value={craftDossier.launchVehicle} />
-                <SpecRow label="Payload" value={craftDossier.crewOrInstruments} />
-              </div>
+              <SpecCardGrid
+                items={[
+                  { label: "Agency", value: obj.agency },
+                  { label: "Launch Date", value: craftDossier.launchDate },
+                  {
+                    label: "Launch Vehicle",
+                    value: craftDossier.launchVehicle,
+                    fullWidth: true,
+                  },
+                  {
+                    label: "Payload & Instruments",
+                    value: craftDossier.crewOrInstruments,
+                    fullWidth: true,
+                  },
+                ]}
+              />
             </section>
 
             <section>
               <SectionHeading title="Orbital Mechanics" />
-              <SpecGrid
+              <SpecCardGrid
                 items={[
                   { label: "Orbit Regime", value: craftDossier.orbitRegime },
                   {
@@ -603,8 +688,8 @@ function SpaceObjectInspector({
             </section>
 
             <section>
-              <SectionHeading title="Physical Specs" />
-              <SpecGrid
+              <SectionHeading title="Spacecraft Specs" />
+              <SpecCardGrid
                 items={[
                   { label: "Mass", value: craftDossier.mass, mono: true },
                   { label: "Power", value: craftDossier.power },
@@ -621,22 +706,25 @@ function SpaceObjectInspector({
           <>
             <section>
               <SectionHeading title="Origin & Risk Profile" />
-              <p
-                style={TEXT_LEGIBILITY_SHADOW}
-                className="mb-3 text-[12px] leading-relaxed text-white/90"
-              >
+              <p className="mb-2.5 text-[12px] leading-relaxed text-slate-300">
                 {craftDossier.decayContext}
               </p>
-              <div className="border-t border-white/15 pt-1">
-                <SpecRow label="Origin Event" value={craftDossier.originEvent} />
-                <SpecRow label="Object Class" value={craftDossier.objectType} mono />
-                <SpecRow label="NORAD ID" value={obj.noradId || "Tracked"} mono />
-              </div>
+              <SpecCardGrid
+                items={[
+                  {
+                    label: "Origin Event",
+                    value: craftDossier.originEvent,
+                    fullWidth: true,
+                  },
+                  { label: "Object Class", value: craftDossier.objectType, mono: true },
+                  { label: "NORAD ID", value: obj.noradId || "Tracked", mono: true },
+                ]}
+              />
             </section>
 
             <section>
               <SectionHeading title="Orbital Mechanics" />
-              <SpecGrid
+              <SpecCardGrid
                 items={[
                   { label: "Orbit Regime", value: craftDossier.orbitRegime },
                   {
@@ -665,21 +753,20 @@ function SpaceObjectInspector({
           <>
             <section>
               <SectionHeading title="Stream Overview" />
-              <p
-                style={TEXT_LEGIBILITY_SHADOW}
-                className="mb-3 text-[12px] leading-relaxed text-white/90"
-              >
+              <p className="mb-2.5 text-[12px] leading-relaxed text-slate-300">
                 {obj.description}
               </p>
-              <div className="border-t border-white/15 pt-1">
-                <SpecRow label="Parent Body" value={obj.parentBody} />
-                <SpecRow label="Radiant" value={obj.radiant} />
-              </div>
+              <SpecCardGrid
+                items={[
+                  { label: "Parent Body", value: obj.parentBody },
+                  { label: "Radiant", value: obj.radiant },
+                ]}
+              />
             </section>
 
             <section>
               <SectionHeading title="Activity & Entry Profile" />
-              <SpecGrid
+              <SpecCardGrid
                 items={[
                   { label: "Active Dates", value: obj.activeRange },
                   { label: "Peak Window", value: obj.peakWindow },
@@ -707,29 +794,25 @@ function SpaceObjectInspector({
             <section>
               <SectionHeading title="Close-Approach Brief" />
               {obj.isPha && (
-                <div
-                  style={TEXT_LEGIBILITY_SHADOW}
-                  className="mb-3 flex items-center gap-2 border border-white/35 bg-transparent px-2.5 py-2 font-mono text-[10px] tracking-wider text-white uppercase"
-                >
+                <div className="mb-2.5 flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 font-mono text-[10px] tracking-wider text-amber-200 uppercase">
                   <AlertTriangle size={13} className="shrink-0 text-amber-300" />
                   <span>Potentially Hazardous Asteroid (MOID ≤ 0.05 AU)</span>
                 </div>
               )}
-              <p
-                style={TEXT_LEGIBILITY_SHADOW}
-                className="mb-3 text-[12px] leading-relaxed text-white/90"
-              >
+              <p className="mb-2.5 text-[12px] leading-relaxed text-slate-300">
                 {obj.description}
               </p>
-              <div className="border-t border-white/15 pt-1">
-                <SpecRow label="Orbit Class" value={obj.orbitClass} />
-                <SpecRow label="Source" value={obj.agency} />
-              </div>
+              <SpecCardGrid
+                items={[
+                  { label: "Orbit Class", value: obj.orbitClass },
+                  { label: "Source", value: obj.agency },
+                ]}
+              />
             </section>
 
             <section>
               <SectionHeading title="Approach & Physical Specs" />
-              <SpecGrid
+              <SpecCardGrid
                 items={[
                   {
                     label: "Close Approach",
@@ -774,22 +857,25 @@ function SpaceObjectInspector({
           <>
             <section>
               <SectionHeading title="Comet Overview" />
-              <p
-                style={TEXT_LEGIBILITY_SHADOW}
-                className="mb-3 text-[12px] leading-relaxed text-white/90"
-              >
+              <p className="mb-2.5 text-[12px] leading-relaxed text-slate-300">
                 {cometDossier.summary}
               </p>
-              <div className="border-t border-white/15 pt-1">
-                <SpecRow label="Orbit Type" value={cometDossier.orbitType} />
-                <SpecRow label="Notable Link" value={cometDossier.parentBody} />
-                <SpecRow label="Composition" value={cometDossier.composition} />
-              </div>
+              <SpecCardGrid
+                items={[
+                  { label: "Orbit Type", value: cometDossier.orbitType },
+                  { label: "Notable Link", value: cometDossier.parentBody },
+                  {
+                    label: "Composition",
+                    value: cometDossier.composition,
+                    fullWidth: true,
+                  },
+                ]}
+              />
             </section>
 
             <section>
               <SectionHeading title="Orbital & Physical Specs" />
-              <SpecGrid
+              <SpecCardGrid
                 items={[
                   {
                     label: "Perihelion · Aphelion",

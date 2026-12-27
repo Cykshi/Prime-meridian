@@ -15,6 +15,124 @@ const ISS_ORBIT_TTL_MS = 60 * 1000; // 60 seconds
 const ASTEROIDS_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const TLE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const EARTH_CATALOG_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (respects CelesTrak GP rate policy)
+const DISCOVERIES_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+const DISCOVERY_RSS_SOURCES = [
+  {
+    id: "phys-paleo",
+    url: "https://phys.org/rss-feed/science-news/paleontology-fossils/",
+    source: "Phys.org Paleontology",
+    defaultCategory: "fossils",
+    limit: 6,
+  },
+  {
+    id: "sd-paleo",
+    url: "https://www.sciencedaily.com/rss/fossils_ruins/paleontology.xml",
+    source: "ScienceDaily Paleontology",
+    defaultCategory: "fossils",
+    limit: 5,
+  },
+  {
+    id: "phys-arch",
+    url: "https://phys.org/rss-feed/science-news/archaeology-fossils/",
+    source: "Phys.org Archaeology",
+    defaultCategory: "ancient",
+    limit: 6,
+  },
+  {
+    id: "sd-arch",
+    url: "https://www.sciencedaily.com/rss/fossils_ruins/archaeology.xml",
+    source: "ScienceDaily Archaeology",
+    defaultCategory: "ancient",
+    limit: 5,
+  },
+  {
+    id: "phys-astro",
+    url: "https://phys.org/rss-feed/space-news/astronomy/",
+    source: "Phys.org Astronomy",
+    defaultCategory: "radio",
+    limit: 8,
+  },
+  {
+    id: "nasa-science",
+    url: "https://science.nasa.gov/feed/",
+    source: "NASA Science",
+    defaultCategory: "exoplanets",
+    limit: 6,
+  },
+];
+
+function decodeXmlEntities(str) {
+  if (!str) return "";
+  return String(str)
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractXmlTag(block, tagName) {
+  const re = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tagName}>`, "i");
+  const match = block.match(re);
+  return match ? decodeXmlEntities(match[1]) : "";
+}
+
+function extractRssImage(block) {
+  const mediaMatch = block.match(
+    /<media:(?:thumbnail|content)[^>]+url=["']([^"']+)["']/i
+  );
+  if (mediaMatch && /^https?:\/\//i.test(mediaMatch[1])) return mediaMatch[1];
+
+  const enclosureMatch = block.match(
+    /<enclosure[^>]+url=["']([^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']/i
+  );
+  if (enclosureMatch && /^https?:\/\//i.test(enclosureMatch[1])) return enclosureMatch[1];
+
+  const imgMatch = block.match(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/i);
+  if (imgMatch) return imgMatch[1];
+
+  return null;
+}
+
+function parseRssFeedItems(xmlText, spec) {
+  if (!xmlText || typeof xmlText !== "string") return [];
+  const items = [];
+  const itemMatches = xmlText.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+
+  for (let i = 0; i < itemMatches.length && items.length < spec.limit; i += 1) {
+    const block = itemMatches[i];
+    const title = extractXmlTag(block, "title");
+    const url = extractXmlTag(block, "link");
+    if (!title || !url) continue;
+
+    const rawDesc = extractXmlTag(block, "description");
+    const summary =
+      rawDesc.length > 210 ? `${rawDesc.slice(0, 207).trim()}...` : rawDesc;
+    const pubDateRaw = extractXmlTag(block, "pubDate");
+    const parsedTime = pubDateRaw ? Date.parse(pubDateRaw) : NaN;
+    const publishedAt = Number.isFinite(parsedTime)
+      ? new Date(parsedTime).toISOString()
+      : new Date().toISOString();
+
+    items.push({
+      id: `${spec.id}-${i}-${title.slice(0, 24).toLowerCase().replace(/[^a-z0-9]/g, "")}`,
+      title,
+      summary,
+      url,
+      imageUrl: extractRssImage(block),
+      source: spec.source,
+      publishedAt,
+      defaultCategory: spec.defaultCategory,
+    });
+  }
+  return items;
+}
 
 const EARTH_CATALOG_GROUPS = [
   { group: "stations", category: "stations", agency: "International / CNSA", limit: 25 },
@@ -349,10 +467,63 @@ async function getEarthOrbitalCatalog() {
   return { ...payload, cached: false };
 }
 
+async function getScienceDiscoveries() {
+  const cacheKey = "space:science-discoveries";
+  const cached = cache.get(cacheKey);
+  if (cached) {
+    return { ...cached, cached: true };
+  }
+
+  const results = await Promise.allSettled(
+    DISCOVERY_RSS_SOURCES.map(async (spec) => {
+      const { data } = await httpClient.get(spec.url, {
+        responseType: "text",
+        timeout: 6500,
+        headers: {
+          Accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+          "User-Agent": "PrimeMeridianObservatory/1.0",
+        },
+      });
+      return parseRssFeedItems(data, spec);
+    })
+  );
+
+  const seenUrls = new Set();
+  const articles = [];
+  let sourcesLoaded = 0;
+
+  for (const res of results) {
+    if (res.status !== "fulfilled") continue;
+    if (res.value.length > 0) sourcesLoaded += 1;
+    for (const item of res.value) {
+      if (seenUrls.has(item.url)) continue;
+      seenUrls.add(item.url);
+      articles.push(item);
+    }
+  }
+
+  articles.sort(
+    (a, b) => Date.parse(b.publishedAt || 0) - Date.parse(a.publishedAt || 0)
+  );
+
+  const payload = {
+    count: articles.length,
+    sourcesLoaded,
+    fetchedAt: new Date().toISOString(),
+    articles,
+  };
+
+  if (articles.length > 0) {
+    cache.set(cacheKey, payload, DISCOVERIES_TTL_MS);
+  }
+  return { ...payload, cached: false };
+}
+
 module.exports = {
   getIssPosition,
   getIssOrbit,
   getNearEarthObjects,
   getTrackedTles,
   getEarthOrbitalCatalog,
+  getScienceDiscoveries,
 };

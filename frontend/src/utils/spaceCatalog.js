@@ -29,6 +29,44 @@ export function auToSceneRadius(au) {
   return 115 + Math.pow(au, 0.56) * 280;
 }
 
+export const EPHEMERIS_PRESETS = [
+  {
+    id: "apollo-11",
+    label: "Apollo 11",
+    dateLabel: "Jul 20, 1969",
+    iso: "1969-07-20T20:17:00Z",
+    focusId: "moon",
+  },
+  {
+    id: "voyager-2-neptune",
+    label: "Voyager 2 at Neptune",
+    dateLabel: "Aug 25, 1989",
+    iso: "1989-08-25T03:56:00Z",
+    focusId: "neptune",
+  },
+  {
+    id: "mangalyaan-mars",
+    label: "Mangalyaan at Mars",
+    dateLabel: "Sep 24, 2014",
+    iso: "2014-09-24T02:00:00Z",
+    focusId: "mars",
+  },
+  {
+    id: "jwst-launch",
+    label: "JWST Launch",
+    dateLabel: "Dec 25, 2021",
+    iso: "2021-12-25T12:20:00Z",
+    focusId: "earth",
+  },
+  {
+    id: "halley-2061",
+    label: "Halley's Comet Perihelion",
+    dateLabel: "Jul 28, 2061",
+    iso: "2061-07-28T00:00:00Z",
+    focusId: "comet-1p-halley",
+  },
+];
+
 export const QUICK_JUMP_IDS = [
   "moon",
   "earth",
@@ -1175,6 +1213,28 @@ export const ACTIVE_MISSIONS = [
     description: "First global Martian weather satellite capturing full-planet diurnal cycles.",
   },
   {
+    id: "mangalyaan",
+    name: "Mangalyaan (MOM)",
+    fullName: "ISRO Mars Orbiter Mission (Mangalyaan)",
+    category: "probes",
+    type: "Historic Mars Elliptical Orbiter",
+    parentId: "mars",
+    agency: "ISRO",
+    noradId: "39370",
+    launchDateIso: "2013-11-05",
+    altitudeKm: 4200,
+    orbitalVelocityKms: 2.25,
+    orbitRadius: 12.2,
+    eccentricity: 0.56,
+    inclinationDeg: 150.0,
+    raanDeg: 248,
+    periodSec: 78,
+    phase0: 0.95,
+    color: "#fb923c",
+    description:
+      "India's landmark first interplanetary mission, reaching Mars on its maiden attempt via six Earth orbit-raising slingshots.",
+  },
+  {
     id: "escapade",
     name: "ESCAPADE",
     fullName: "NASA ESCAPADE (Blue & Gold Twin Orbiters)",
@@ -1403,6 +1463,115 @@ export const ACTIVE_MISSIONS = [
 ];
 
 export const MISSION_BY_ID = new Map(ACTIVE_MISSIONS.map((m) => [m.id, m]));
+
+export const SPACECRAFT_LAUNCH_ISO = {
+  // Earth stations & observatories
+  iss: "1998-11-20",
+  tiangong: "2021-04-29",
+  hubble: "1990-04-24",
+  // Lunar orbiters
+  lro: "2009-06-18",
+  "chandrayaan-2": "2019-07-22",
+  danuri: "2022-08-04",
+  capstone: "2022-06-28",
+  "queqiao-2": "2024-03-20",
+  "tiandu-1": "2024-03-20",
+  "tiandu-2": "2024-03-20",
+  // Solar & Lagrange
+  "parker-solar-probe": "2018-08-12",
+  "solar-orbiter": "2020-02-10",
+  jwst: "2021-12-25",
+  euclid: "2023-07-01",
+  soho: "1995-12-02",
+  dscovr: "2015-02-11",
+  "swfo-l1": "2025-09-24",
+  "proba-3": "2024-12-05",
+  // Mercury
+  bepicolombo: "2018-10-20",
+  // Mars
+  "mars-express": "2003-06-02",
+  mro: "2005-08-12",
+  mangalyaan: "2013-11-05",
+  maven: "2013-11-18",
+  tgo: "2016-03-14",
+  hope: "2020-07-19",
+  "tianwen-1": "2020-07-23",
+  escapade: "2025-11-13",
+  // Ceres & Jupiter
+  "dawn-ceres": "2007-09-27",
+  juno: "2011-08-05",
+  "europa-clipper": "2024-10-14",
+  juice: "2023-04-14",
+  // Asteroids & Outer Solar System
+  hera: "2024-10-07",
+  psyche: "2023-10-13",
+  lucy: "2021-10-16",
+  "osiris-apex": "2016-09-08",
+  "tianwen-2": "2025-05-28",
+  "new-horizons": "2006-01-19",
+  "voyager-1": "1977-09-05",
+  "voyager-2": "1977-08-20",
+};
+
+const GROUP_FALLBACK_LAUNCH_YEAR = {
+  starlink: 2019,
+  "gps-ops": 1990,
+  weather: 1995,
+  geo: 1985,
+  stations: 1998,
+  science: 1990,
+  visual: 1998,
+  "cosmos-1408-debris": 2021,
+  "fengyun-1c-debris": 2007,
+  "cosmos-2251-debris": 2009,
+  "iridium-33-debris": 2009,
+};
+
+const launchMsCache = new Map();
+
+export function getSpacecraftLaunchDateMs(objOrId) {
+  if (!objOrId) return -Infinity;
+  const id = typeof objOrId === "string" ? objOrId : objOrId.id;
+  if (id && launchMsCache.has(id)) return launchMsCache.get(id);
+
+  let ms = null;
+  if (id && SPACECRAFT_LAUNCH_ISO[id]) {
+    ms = Date.parse(`${SPACECRAFT_LAUNCH_ISO[id]}T00:00:00Z`);
+  } else if (typeof objOrId === "object") {
+    if (objOrId.launchDateIso) {
+      ms = Date.parse(`${objOrId.launchDateIso}T00:00:00Z`);
+    } else {
+      const sat = objOrId.rawSat || objOrId;
+      const intldesg = sat?.satrec?.intldesg;
+      if (typeof intldesg === "string" && intldesg.length >= 2) {
+        const yy = Number.parseInt(intldesg.slice(0, 2), 10);
+        if (Number.isFinite(yy)) {
+          const year = yy >= 57 ? 1900 + yy : 2000 + yy;
+          ms = Date.UTC(year, 0, 1);
+        }
+      }
+      if (ms === null && sat?.group && GROUP_FALLBACK_LAUNCH_YEAR[sat.group]) {
+        ms = Date.UTC(GROUP_FALLBACK_LAUNCH_YEAR[sat.group], 0, 1);
+      }
+    }
+  }
+
+  const resolved = Number.isFinite(ms) ? ms : Date.UTC(1990, 0, 1);
+  if (id) launchMsCache.set(id, resolved);
+  return resolved;
+}
+
+export function isSpacecraftLaunchedAt(objOrId, date) {
+  if (!date) return true;
+  if (typeof objOrId === "object" && objOrId) {
+    const cat = objOrId.category;
+    if (cat === "star" || cat === "planet" || cat === "moons" || cat === "meteors") {
+      return true;
+    }
+  }
+  const launchMs = getSpacecraftLaunchDateMs(objOrId);
+  return date.getTime() >= launchMs;
+}
 
 /**
  * Compute real-time heliocentric & geocentric positions for all planets & moons via astronomy-engine.
@@ -1958,6 +2127,8 @@ export const ACTIVE_COMETS = [
     raanDeg: 58.4,
     phase0: 0.65,
     periodSec: 250,
+    perihelionDateIso: "2061-07-28T00:00:00Z",
+    orbitalPeriodYears: 75.32,
     orbitalVelocityKms: 41.8,
     color: "#7dd3fc",
     description:
@@ -1979,6 +2150,8 @@ export const ACTIVE_COMETS = [
     raanDeg: 50.1,
     phase0: 3.1,
     periodSec: 205,
+    perihelionDateIso: "2021-11-02T00:00:00Z",
+    orbitalPeriodYears: 6.44,
     orbitalVelocityKms: 33.4,
     color: "#bae6fd",
     description:
@@ -2000,6 +2173,8 @@ export const ACTIVE_COMETS = [
     raanDeg: 215.0,
     phase0: 4.9,
     periodSec: 225,
+    perihelionDateIso: "2024-09-27T00:00:00Z",
+    orbitalPeriodYears: 140.0,
     orbitalVelocityKms: 46.2,
     color: "#f5e6cc",
     description:
@@ -2008,6 +2183,29 @@ export const ACTIVE_COMETS = [
 ];
 
 export const COMET_BY_ID = new Map(ACTIVE_COMETS.map((c) => [c.id, c]));
+
+/**
+ * Solve Kepler's equation (M = E - e*sin(E)) for a comet at a given ephemeris Date,
+ * returning its true anomaly angle in radians (0 = perihelion closest to the Sun).
+ */
+export function computeCometTrueAnomalyAtDate(cometCfg, date, driftRad = 0) {
+  const periMs = Date.parse(cometCfg.perihelionDateIso || "2061-07-28T00:00:00Z");
+  const periodMs = (cometCfg.orbitalPeriodYears || 75.32) * 365.25 * 86400000;
+  const e = Math.min(0.85, cometCfg.eccentricity || 0.5);
+  let M = (((date.getTime() - periMs) / periodMs) * Math.PI * 2 + driftRad) % (Math.PI * 2);
+  if (M < 0) M += Math.PI * 2;
+  let E = M;
+  for (let i = 0; i < 6; i += 1) {
+    E = E - (E - e * Math.sin(E) - M) / Math.max(0.05, 1 - e * Math.cos(E));
+  }
+  const cosE = Math.cos(E);
+  const sinE = Math.sin(E);
+  const nu = Math.atan2(Math.sqrt(1 - e * e) * sinE, cosE - e);
+  // In evalCometPos: ox = cos(ang)*a - a*e*0.72 -> perihelion is at ang = 0 when focus is shifted +x;
+  // shifting by PI places perihelion (+x closest to origin when focus is at +a*e*0.72).
+  // Here ox = a*(cos(ang) - 0.72*e), so min |ox| (perihelion!) is at ang = 0!
+  return nu;
+}
 
 // === 8 MAJOR ANNUAL METEOROID STREAMS (INTERSECTING EARTH'S 1 AU ORBIT) ===
 

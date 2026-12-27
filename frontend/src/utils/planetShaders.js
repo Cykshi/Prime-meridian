@@ -89,26 +89,32 @@ export function createPhotographicSunMaterial(sunTexture) {
         vec2 uvB = vec2(vUv.x - uTime * 0.0028 + 0.37, vUv.y * 1.04 + cos(uTime * 0.09 + vUv.y * 6.2831) * 0.003);
         vec3 texA = texture2D(uSunMap, uvA).rgb;
         vec3 texB = texture2D(uSunMap, uvB).rgb;
-        vec3 photo = mix(texA, texB, 0.38);
+        vec3 rawPhoto = mix(texA, texB, 0.38);
 
-        // Preserve dark sunspot contrast while lifting bright plages into HDR
-        float lum = dot(photo, vec3(0.299, 0.587, 0.114));
-        float ndotv = clamp(dot(normalize(vWorldNormal), normalize(vViewDir)), 0.0, 1.0);
+        // Guard against unloaded black texture frame & clamp all pow() bases strictly > 0.0 to prevent ANGLE/D3D11 NaN black core!
+        float texSignal = dot(rawPhoto, vec3(0.3333));
+        vec3 fallbackPhoto = vec3(0.95, 0.78, 0.42);
+        vec3 photo = mix(fallbackPhoto, max(rawPhoto, vec3(0.18, 0.09, 0.03)), smoothstep(0.01, 0.08, texSignal));
 
-        // True solar limb darkening: blinding incandescent #fffbe6 core -> fiery deep #ff6b1a edge
-        vec3 coreWhite = vec3(1.0, 0.984, 0.902);   // #fffbe6
-        vec3 limbOrange = vec3(1.0, 0.42, 0.102);   // #ff6b1a
-        vec3 tint = mix(limbOrange, coreWhite, pow(ndotv, 0.52));
+        float lum = clamp(dot(photo, vec3(0.299, 0.587, 0.114)), 0.001, 1.0);
+        float mu = clamp(dot(normalize(vWorldNormal), normalize(vViewDir)), 0.001, 0.999);
+        float invMu = max(0.001, 1.0 - mu);
 
-        // Combine photographic solar detail with limb darkening and HDR core intensity (>1.15 for selective bloom)
-        float limbDarkening = 0.42 + 0.58 * pow(ndotv, 0.46);
-        vec3 col = photo * tint * (1.28 + 0.85 * pow(lum, 1.35)) * limbDarkening;
+        // Physical Eddington limb darkening: blinding incandescent #fffce8 white-gold core -> fiery #ff7b24 limb
+        vec3 coreWhite = vec3(1.0, 0.988, 0.915);
+        vec3 limbOrange = vec3(1.0, 0.48, 0.14);
+        vec3 tint = mix(limbOrange, coreWhite, pow(mu, 0.52));
 
-        // Incandescent white-gold center boost + subtle fiery chromospheric rim
-        float centerHot = pow(ndotv, 1.8) * smoothstep(0.25, 0.85, lum);
-        float chromRim = pow(1.0 - ndotv, 3.2);
-        col += coreWhite * centerHot * 0.65 + limbOrange * chromRim * 0.48;
+        float eddington = 1.0 - 0.56 * invMu;
+        vec3 col = photo * tint * (1.18 + 0.72 * pow(lum, 1.25)) * eddington;
 
+        // Smooth incandescent white-gold center boost + subtle chromospheric edge glow (zero NaN at mu=1!)
+        float centerHot = pow(mu, 1.65) * (0.45 + 0.55 * smoothstep(0.22, 0.85, lum));
+        float chromRim = pow(invMu, 3.0);
+        col += coreWhite * centerHot * 0.68 + limbOrange * chromRim * 0.42;
+
+        // Final finite clamp so bloom & ACES tone mapping stay silky incandescent white-gold
+        col = clamp(col, vec3(0.08, 0.03, 0.01), vec3(3.2, 2.8, 2.2));
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -990,4 +996,329 @@ export function createSpaceEnvironmentMap(renderer) {
   const rt = pmrem.fromScene(envScene, 0.04);
   pmrem.dispose();
   return rt;
+}
+
+/**
+ * 10. VISIBLE OUTER KUIPER BELT (8,600+ pale icy blue-grey particles spanning past Neptune & Pluto)
+ */
+export function createKuiperBeltParticleField(circularPointTex, auToSceneRadiusFn) {
+  const rng = createRng(91827);
+  const count = 8600;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+
+  for (let i = 0; i < count; i += 1) {
+    // 78% dense classical Kuiper Belt (31-50 AU), 22% scattered disk past Pluto & Eris (50-70 AU)
+    const isScattered = rng() > 0.78;
+    const au = isScattered
+      ? 49.0 + Math.pow(rng(), 1.35) * 22.0
+      : 30.8 + Math.pow(rng(), 0.9) * 19.2;
+    const r = auToSceneRadiusFn(au);
+    const ang = rng() * Math.PI * 2;
+    const tiltSpread = isScattered ? 195 : 88;
+    const y = (rng() + rng() - 1) * tiltSpread;
+
+    positions[i * 3] = Math.cos(ang) * r;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = -Math.sin(ang) * r;
+
+    // Pale icy blue-grey / frosted silver-white palette
+    const icy = 0.55 + rng() * 0.45;
+    const tint = rng();
+    colors[i * 3] = THREE.MathUtils.lerp(0.62, 0.82, tint) * icy;
+    colors[i * 3 + 1] = THREE.MathUtils.lerp(0.76, 0.89, tint) * icy;
+    colors[i * 3 + 2] = THREE.MathUtils.lerp(0.90, 0.98, tint) * icy;
+    sizes[i] = 1.6 + Math.pow(rng(), 2.0) * 3.0;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: circularPointTex },
+      uOpacity: { value: 0.42 },
+    },
+    vertexShader: `
+      attribute vec3 aColor;
+      attribute float aSize;
+      varying vec3 vColor;
+      void main() {
+        vColor = aColor;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * (1350.0 / max(220.0, -mv.z)), 1.35, 5.2);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uOpacity;
+      varying vec3 vColor;
+      void main() {
+        vec4 t = texture2D(uMap, gl_PointCoord);
+        if (t.a < 0.015) discard;
+        gl_FragColor = vec4(vColor * t.rgb, t.a * uOpacity);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+  return pts;
+}
+
+/**
+ * 11. 3D SPHERICAL OORT CLOUD SHELL (6,000 ultra-fine icy particles enveloping the entire Solar System)
+ */
+export function createOortCloudParticleShell(circularPointTex) {
+  const rng = createRng(63419);
+  const count = 6000;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+
+  for (let i = 0; i < count; i += 1) {
+    // True 3D spherical shell well outside the Kuiper Belt (4,500 -> 9,400 scene units)
+    const u = rng() * 2 - 1;
+    const th = rng() * Math.PI * 2;
+    const s = Math.sqrt(Math.max(0, 1 - u * u));
+    // Slight inner Hills-cloud concentration transitioning into outer spherical Oort shell
+    const rad = 4500 + Math.pow(rng(), 0.78) * 4900;
+
+    positions[i * 3] = rad * s * Math.cos(th);
+    positions[i * 3 + 1] = rad * u * 0.94;
+    positions[i * 3 + 2] = rad * s * Math.sin(th);
+
+    const lum = 0.45 + rng() * 0.55;
+    colors[i * 3] = 0.72 * lum;
+    colors[i * 3 + 1] = 0.83 * lum;
+    colors[i * 3 + 2] = 0.96 * lum;
+    sizes[i] = 1.4 + Math.pow(rng(), 2.2) * 2.4;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: circularPointTex },
+      uOpacity: { value: 0.21 },
+    },
+    vertexShader: `
+      attribute vec3 aColor;
+      attribute float aSize;
+      varying vec3 vColor;
+      void main() {
+        vColor = aColor;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * (3600.0 / max(600.0, -mv.z)), 1.15, 3.8);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform float uOpacity;
+      varying vec3 vColor;
+      void main() {
+        vec4 t = texture2D(uMap, gl_PointCoord);
+        if (t.a < 0.015) discard;
+        gl_FragColor = vec4(vColor * t.rgb, t.a * uOpacity);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+  return pts;
+}
+
+/**
+ * 12. TIGHT INNER ZODIACAL DUST CLOUD (Ecliptic Plane)
+ * Concentrated tightly between the Sun and Mars, tapering smoothly to 0.0 just past the Asteroid Belt / Jupiter.
+ * Delicate scattered warm-white sunlight (~40% lower opacity) with zero grey smoke in outer space.
+ */
+export function createZodiacalGasVeil() {
+  const group = new THREE.Group();
+  const rInner = 64.0;
+  const rOuter = 940.0; // Fades strictly to 0.0 just past Main Asteroid Belt (667) & Jupiter (820)
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uInner: { value: rInner },
+      uOuter: { value: rOuter },
+    },
+    vertexShader: `
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uInner;
+      uniform float uOuter;
+      varying vec3 vLocal;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      float fbm2(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 4; i++) {
+          v += a * noise2(p);
+          p = rot * p * 2.04 + vec2(1.9, 5.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        float r = length(vLocal.xy);
+        float normR = clamp((r - uInner) / max(1.0, uOuter - uInner), 0.0, 1.0);
+        if (normR <= 0.001 || normR >= 0.999) discard;
+
+        // Brightest between Sun & Mars (normR ~ 0.06 -> 0.45), tapering smoothly to 0.0 past Asteroid Belt / Jupiter
+        float innerFade = smoothstep(0.0, 0.08, normR);
+        float outerFade = pow(max(0.0001, 1.0 - normR), 2.35);
+
+        float ang = atan(vLocal.y, vLocal.x) - uTime * 0.004;
+        vec2 p = vec2(cos(ang), sin(ang)) * (1.6 + normR * 3.0);
+        float wisp = fbm2(p + vec2(normR * 4.4, uTime * 0.003));
+        float wispyMod = 0.65 + 0.35 * smoothstep(0.24, 0.84, wisp);
+
+        // Delicate scattered warm-white sunlight (zero grey smoke!)
+        vec3 warmSunlight = vec3(1.0, 0.93, 0.80);
+        vec3 outerIvory = vec3(0.88, 0.85, 0.80);
+        vec3 col = mix(warmSunlight, outerIvory, smoothstep(0.15, 0.78, normR));
+
+        // ~40% lower opacity: subtle 0.052 peak near inner ecliptic -> 0.0 past Jupiter
+        float alpha = innerFade * outerFade * wispyMod * 0.052;
+        if (alpha < 0.0015) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    side: THREE.DoubleSide,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: true,
+  });
+
+  const geoA = new THREE.RingGeometry(rInner, rOuter, 128, 1);
+  const sheetA = new THREE.Mesh(geoA, mat);
+  sheetA.rotation.x = -Math.PI * 0.5;
+  sheetA.renderOrder = 1;
+  group.add(sheetA);
+
+  return { group, material: mat };
+}
+
+/**
+ * 13. ULTRA-FAINT EDGE-ONLY HELIOSPHERE / HELIOPAUSE FRESNEL RIM
+ * Interior stays 100% pure #000000 space; strictly renders an ultra-faint edge-only Fresnel rim
+ * pow(1.0 - abs(dot(N, V)), 4.0) at ~0.08 max opacity in deep faint slate-blue when zoomed far out.
+ */
+export function createHeliosphereEnvelope() {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec3 vLocalDir;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vLocalDir = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec3 vLocalDir;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+
+      float hash31(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
+              mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+              mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float absNV = abs(dot(N, V));
+
+        // Strict edge-only Fresnel rim: interior stays 100% pure #000000 space!
+        float fresnel = pow(max(0.0001, 1.0 - absNV), 4.0) * smoothstep(0.0, 0.12, absNV);
+        // Only whispers into view as camera pulls out toward outer Solar System / Oort Cloud
+        float zoomReveal = smoothstep(1800.0, 4200.0, length(cameraPosition));
+
+        float wisp = 0.72 + 0.28 * noise3(vLocalDir * 4.5 + vec3(uTime * 0.005));
+        vec3 deepSlateBlue = vec3(0.24, 0.42, 0.68);
+
+        float alpha = fresnel * zoomReveal * wisp * 0.085;
+        if (alpha < 0.0015) discard;
+        gl_FragColor = vec4(deepSlateBlue, alpha);
+      }
+    `,
+    side: THREE.DoubleSide,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: true,
+  });
+
+  const geo = new THREE.SphereGeometry(3750, 56, 40);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.scale.set(1.04, 0.94, 1.14);
+  mesh.renderOrder = 2;
+  mesh.frustumCulled = false;
+
+  return { mesh, material: mat };
 }

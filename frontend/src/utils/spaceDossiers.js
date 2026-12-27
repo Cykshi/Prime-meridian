@@ -1258,6 +1258,24 @@ export const MISSION_DOSSIERS = {
     crewOrInstruments: "EXI multiband imager, EMIRS infrared spec, EMUS ultraviolet spec",
     status: "OPERATIONAL · WEATHER & DEIMOS FLYBY",
   },
+  mangalyaan: {
+    designation: "NORAD 39370 · 2013-060A · ISRO MOM",
+    launchDate: "Nov 5, 2013 (Mars Orbit Sep 24, 2014)",
+    launchVehicle: "ISRO PSLV-XL C25",
+    missionPurpose:
+      "India's pioneering first interplanetary spacecraft; achieved Mars orbit on its maiden attempt using 6 Earth orbit-raising slingshot burns and operated for 8 years.",
+    orbitRegime: "Mars Highly Elliptical Orbit (Historic)",
+    perigeeKm: 422,
+    apogeeKm: 76993,
+    inclinationDeg: 150.0,
+    orbitalPeriodMin: 4368,
+    mass: "1,337 kg (launch)",
+    power: "840 W (3-panel solar array)",
+    dimensions: "1.5 m cube · 2.2 m high-gain dish",
+    crewOrInstruments:
+      "Mars Colour Camera (MCC), Methane Sensor (MSM), MENCA, TIS thermal IR, Lyman-Alpha Photometer",
+    status: "HISTORIC · 8-YR MARS LEGACY",
+  },
   escapade: {
     designation: "NORAD 66012 · SIMPLEx TWIN",
     launchDate: "Nov 2025",

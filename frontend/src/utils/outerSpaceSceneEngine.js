@@ -4,7 +4,6 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import {
-  OUTER_OBJECT_BY_ID,
   OUTER_SPACE_OBJECTS,
   OUTER_SPACE_TEXTURE_URLS,
 } from "./outerSpaceCatalog.js";
@@ -13,12 +12,14 @@ import {
   createCircularStarPointTexture,
   createCosmicWebObject,
   createExoplanetObject,
-  createGalaxyPlaneObject,
-  createMilkyWayGalaxyObject,
-  createNebulaObject,
+  createHabitableZoneRing,
+  createNasaHostStarfieldPoints,
   createOuterSpaceBackdrop,
   createPulsarObject,
   createSpectralStarObject,
+  createVolumetricGalaxyObject,
+  createVolumetricNebulaObject,
+  createVolumetricPuffTexture,
 } from "./outerSpaceShaders.js";
 
 export const OUTER_SPACE_ENGINE_REV = Date.now();
@@ -33,11 +34,24 @@ function createRng(seedInit) {
   };
 }
 
-function buildHairlineOrbit(radius, colorHex = "#cbd5e1", opacity = 0.2) {
+function buildHairlineOrbit(
+  semiMajor,
+  colorHex = "#cbd5e1",
+  opacity = 0.2,
+  eccentricity = 0,
+  incRad = 0
+) {
+  const e = Math.max(0, Math.min(0.62, Number(eccentricity) || 0));
+  const p = semiMajor * (1 - e * e);
+  const cosInc = Math.cos(incRad);
+  const sinInc = Math.sin(incRad);
   const pts = [];
   for (let i = 0; i <= 112; i += 1) {
     const a = (i / 112) * Math.PI * 2;
-    pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, -Math.sin(a) * radius));
+    const r = p / (1 + e * Math.cos(a));
+    const x = Math.cos(a) * r;
+    const zFlat = -Math.sin(a) * r;
+    pts.push(new THREE.Vector3(x, zFlat * sinInc, zFlat * cosInc));
   }
   const geo = new THREE.BufferGeometry().setFromPoints(pts);
   const mat = new THREE.LineBasicMaterial({
@@ -49,16 +63,43 @@ function buildHairlineOrbit(radius, colorHex = "#cbd5e1", opacity = 0.2) {
   return new THREE.Line(geo, mat);
 }
 
+function disposeObjectTree(root, protectedTextures) {
+  root.traverse((node) => {
+    if (node.geometry && typeof node.geometry.dispose === "function") {
+      node.geometry.dispose();
+    }
+    const mats = Array.isArray(node.material)
+      ? node.material
+      : node.material
+        ? [node.material]
+        : [];
+    for (const mat of mats) {
+      if (mat.map && !protectedTextures.has(mat.map)) {
+        mat.map.dispose();
+      }
+      if (typeof mat.dispose === "function") {
+        mat.dispose();
+      }
+    }
+  });
+}
+
 /**
  * Photorealistic 60fps Three.js Outer Space Deep-Universe Engine
  * Zero square pixels, zero floating 3D text labels, zero 3D selection circles.
  */
 export function createOuterSpaceEngine(container, callbacks) {
-  const { onFlightUpdate, onSelectObject, onEmptyClick, onHoverChange, onArrival } =
-    callbacks;
+  const {
+    onFlightUpdate,
+    onSelectObject,
+    onEmptyClick,
+    onHoverChange,
+    onArrival,
+    onBlackHoleTelemetry,
+  } = callbacks;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#020308");
+  scene.background = new THREE.Color("#000000");
 
   const width = Math.max(1, container.clientWidth);
   const height = Math.max(1, container.clientHeight);
@@ -71,7 +112,7 @@ export function createOuterSpaceEngine(container, callbacks) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   container.appendChild(renderer.domElement);
 
@@ -79,9 +120,9 @@ export function createOuterSpaceEngine(container, callbacks) {
   composer.addPass(new RenderPass(scene, camera));
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(width, height),
+    0.38,
     0.45,
-    0.55,
-    1.15 // Only incandescent star cores, photon rings, and pulsar jets glow
+    1.25 // Strict photographic bloom: ONLY black hole photon rings, hot star cores & pulsar beams
   );
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
@@ -102,11 +143,14 @@ export function createOuterSpaceEngine(container, callbacks) {
   };
 
   const circularStarTex = createCircularStarPointTexture();
-  loadedTextures.push(circularStarTex);
+  const puffTex = createVolumetricPuffTexture();
+  loadedTextures.push(circularStarTex, puffTex);
+  const protectedTextures = new Set([circularStarTex, puffTex]);
 
   // === 1. REAL MILKY WAY SKYBOX + CIRCULAR FOREGROUND PARALLAX STARFIELD ===
+  const milkyWaySkyTex = loadPhotoTex("milky_way");
   const backdropGroup = createOuterSpaceBackdrop(
-    loadPhotoTex("milky_way"),
+    milkyWaySkyTex,
     circularStarTex
   );
   scene.add(backdropGroup);
@@ -128,21 +172,104 @@ export function createOuterSpaceEngine(container, callbacks) {
   // Unified object registry: Map<id, entry>
   const objectRegistry = new Map();
   const animatedStarMaterials = [];
+  const animatedExoplanetMaterials = [];
   const animatedBlackHoles = [];
   const animatedPulsars = [];
+  const animatedJetMaterials = [];
   const orbitingBodies = [];
-  let milkyWayStars = null;
+  let milkyWayGroup = null;
+
+  // Dynamic NASA Exoplanet Archive state (4,877 host stars + isolated Solar-System-style 3D orbital mount)
+  let nasaCatalog = null;
+  let nasaStarfieldPoints = null;
+  const userLayerPrefs = {
+    stars: true,
+    labels: false,
+    nebulae: true,
+    blackHoles: true,
+    galaxies: true,
+    cosmicWeb: true,
+    habitableZone: true,
+  };
+  let isolatedStarSystemHostId = null; // Non-null when inside a star system -> hides all macro Outer Space groups!
+  const staticStarGroups = new Map();
+  const flagshipHzRingByHostId = new Map();
+  const flagshipHzOuterByHostId = new Map();
+
+  // Crisp 3D floating name-tag labels (OFF by default; toggled via `Labels` pill on bottom dock)
+  const labelsGroup = new THREE.Group();
+  labelsGroup.visible = false;
+  scene.add(labelsGroup);
+  const staticLabelEntries = [];
+  const dynamicLabelEntries = [];
+
+  function getLabelColorForObject(obj) {
+    if (obj.inHabitableZone || obj.hasHabitableZonePlanet) return "#6ee7b7";
+    if (obj.category === "black-holes") return "#fde68a";
+    if (obj.category === "galaxies") return "#ddd6fe";
+    if (obj.category === "nebulae") return "#fbcfe8";
+    if (obj.category === "exoplanets") return "#bae6fd";
+    return "#f1f5f9";
+  }
+
+  function createNameTagSprite(text, colorHex = "#f1f5f9") {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 56;
+    const ctx = canvas.getContext("2d");
+    ctx.font = '600 20px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(2, 6, 18, 0.96)";
+    ctx.shadowBlur = 7;
+    ctx.fillStyle = colorHex;
+    ctx.fillText(String(text || "").toUpperCase().slice(0, 26), 160, 28);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.86,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.renderOrder = 30;
+    return { sprite, tex, mat };
+  }
+
+  function registerLabelForObject(obj, targetList) {
+    if (!obj || obj.kind === "milky-way") return;
+    const tag = createNameTagSprite(obj.name, getLabelColorForObject(obj));
+    labelsGroup.add(tag.sprite);
+    targetList.push({
+      id: obj.id,
+      obj,
+      yOffset: (obj.sceneRadius || 4) * 1.32 + 1.2,
+      ...tag,
+    });
+  }
+
+  let mountedDynamicHostId = null;
+  const dynamicSystemGroup = new THREE.Group();
+  layerGroups.stars.add(dynamicSystemGroup);
+  let dynamicHzRing = null;
+  let dynamicHzOuterRadius = 0;
+  const dynamicEntryIds = [];
+  const dynamicStarMaterials = [];
+  const dynamicExoplanetMaterials = [];
+  const dynamicOrbitingBodies = [];
 
   // First pass: construct top-level & host objects (Milky Way, galaxies, black holes, nebulae, stars)
   for (const obj of OUTER_SPACE_OBJECTS) {
     if (obj.orbitRadius) continue;
 
     if (obj.kind === "milky-way") {
-      const mw = createMilkyWayGalaxyObject(circularStarTex);
+      const mw = createVolumetricGalaxyObject(obj, circularStarTex, puffTex);
       mw.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
       mw.group.rotation.set(0.21, 0, -0.09);
       layerGroups.galaxies.add(mw.group);
-      milkyWayStars = mw.stars;
+      milkyWayGroup = mw.group;
       objectRegistry.set(obj.id, {
         obj,
         group: mw.group,
@@ -150,11 +277,13 @@ export function createOuterSpaceEngine(container, callbacks) {
         worldPos: new THREE.Vector3(...obj.scenePos),
         layerKey: "galaxies",
       });
-    } else if (obj.kind === "galaxy-plane") {
-      const gTex = loadPhotoTex(obj.textureKey);
-      const gal = createGalaxyPlaneObject(obj, gTex, circularStarTex);
+    } else if (obj.kind === "galaxy" || obj.kind === "galaxy-plane") {
+      const gal = createVolumetricGalaxyObject(obj, circularStarTex, puffTex);
       gal.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
       layerGroups.galaxies.add(gal.group);
+      if (gal.jetMaterial) {
+        animatedJetMaterials.push(gal.jetMaterial);
+      }
       objectRegistry.set(obj.id, {
         obj,
         group: gal.group,
@@ -163,9 +292,12 @@ export function createOuterSpaceEngine(container, callbacks) {
         layerKey: "galaxies",
       });
     } else if (obj.kind === "black-hole") {
-      const bh = createBlackHoleObject(obj);
+      const bh = createBlackHoleObject(obj, milkyWaySkyTex);
       bh.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
       layerGroups.blackHoles.add(bh.group);
+      bh.group.updateMatrixWorld(true);
+      bh.obj = obj;
+      bh.worldPos = new THREE.Vector3(...obj.scenePos);
       animatedBlackHoles.push(bh);
       objectRegistry.set(obj.id, {
         obj,
@@ -187,8 +319,7 @@ export function createOuterSpaceEngine(container, callbacks) {
         layerKey: "blackHoles",
       });
     } else if (obj.kind === "nebula") {
-      const nTex = loadPhotoTex(obj.textureKey);
-      const neb = createNebulaObject(obj, nTex, circularStarTex);
+      const neb = createVolumetricNebulaObject(obj, circularStarTex, puffTex);
       neb.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
       layerGroups.nebulae.add(neb.group);
       objectRegistry.set(obj.id, {
@@ -210,6 +341,7 @@ export function createOuterSpaceEngine(container, callbacks) {
         st.group.add(starLight);
       }
       layerGroups.stars.add(st.group);
+      staticStarGroups.set(obj.id, st.group);
       animatedStarMaterials.push(st.material);
       objectRegistry.set(obj.id, {
         obj,
@@ -234,9 +366,14 @@ export function createOuterSpaceEngine(container, callbacks) {
     const built =
       obj.kind === "star"
         ? createSpectralStarObject(obj)
-        : createExoplanetObject(obj);
+        : createExoplanetObject(obj, parentEntry.obj);
     if (obj.kind === "star" && built.material) {
       animatedStarMaterials.push(built.material);
+    }
+    if (built.materials) {
+      for (const m of built.materials) {
+        if (m.uniforms?.uTime) animatedExoplanetMaterials.push(m);
+      }
     }
 
     const r = obj.orbitRadius;
@@ -263,6 +400,11 @@ export function createOuterSpaceEngine(container, callbacks) {
     };
     objectRegistry.set(obj.id, entry);
     orbitingBodies.push(entry);
+  }
+
+  // Register floating 3D name tags for all flagship objects (shown ONLY when `Labels` is toggled ON)
+  for (const entry of objectRegistry.values()) {
+    registerLabelForObject(entry.obj, staticLabelEntries);
   }
 
   // === 3. WARP STAR-STREAK TRAILS DURING INTERSTELLAR / INTERGALACTIC FLIGHT ===
@@ -296,6 +438,53 @@ export function createOuterSpaceEngine(container, callbacks) {
   camera.add(streakLines);
   scene.add(camera);
 
+  // === 3B. SUBTLE DISTANT CLICK-TO-SELECT GLOW (Mirrors Solar System: glows afar, vanishes on flight/arrival!) ===
+  const selectionBorderTex = (() => {
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const r = size * 0.36;
+
+    const glow = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r * 1.32);
+    glow.addColorStop(0.0, "rgba(0, 0, 0, 0)");
+    glow.addColorStop(0.42, "rgba(2, 6, 18, 0.42)");
+    glow.addColorStop(0.55, "rgba(125, 211, 252, 0.24)");
+    glow.addColorStop(0.76, "rgba(56, 189, 248, 0.08)");
+    glow.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.save();
+    ctx.shadowColor = "rgba(56, 189, 248, 0.45)";
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = "rgba(224, 242, 254, 0.72)";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
+
+  const selectionShadowMat = new THREE.SpriteMaterial({
+    map: selectionBorderTex,
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const selectionShadowHalo = new THREE.Sprite(selectionShadowMat);
+  selectionShadowHalo.visible = false;
+  selectionShadowHalo.renderOrder = 25;
+  scene.add(selectionShadowHalo);
+
   // === 4. CAMERA, FLIGHT & PROPORTIONAL ZOOM CONTROLLER ===
   let currentFocusId = "milky-way";
   let selectedId = null;
@@ -317,15 +506,17 @@ export function createOuterSpaceEngine(container, callbacks) {
   const lookAtPoint = new THREE.Vector3(0, 0, 0);
   let flight = null;
   let lastHudEmitMs = 0;
+  let lastBhEmitMs = 0;
+  let wasNearBlackHole = false;
 
   function getMinDistanceFor(id) {
     const entry = objectRegistry.get(id);
     if (!entry) return 2.0;
     const o = entry.obj;
     if (o.kind === "milky-way") return 65;
-    if (o.kind === "galaxy-plane") return o.sceneRadius * 0.65;
-    if (o.kind === "nebula") return o.sceneRadius * 0.55;
-    if (o.kind === "black-hole") return o.sceneRadius * 1.9;
+    if (o.kind === "galaxy" || o.kind === "galaxy-plane") return o.sceneRadius * 0.52;
+    if (o.kind === "nebula") return o.sceneRadius * 0.48;
+    if (o.kind === "black-hole") return o.sceneRadius * 2.1;
     return Math.max(1.8, o.sceneRadius * 1.5);
   }
 
@@ -337,10 +528,316 @@ export function createOuterSpaceEngine(container, callbacks) {
     return 0.0005;
   }
 
+  function syncSceneIsolationVisibility() {
+    const isIsolated = isolatedStarSystemHostId !== null;
+
+    if (isIsolated) {
+      // Hide ALL macro-scale Outer Space objects so zero black holes, galaxies, nebulae, or Milky Way streams collide!
+      layerGroups.galaxies.visible = false;
+      layerGroups.blackHoles.visible = false;
+      layerGroups.nebulae.visible = false;
+      layerGroups.cosmicWeb.visible = false;
+      layerGroups.stars.visible = true;
+      labelsGroup.visible = userLayerPrefs.labels;
+
+      if (nasaStarfieldPoints) nasaStarfieldPoints.visible = false;
+      for (const [starId, grp] of staticStarGroups.entries()) {
+        grp.visible = starId === isolatedStarSystemHostId;
+      }
+      for (const [hid, ring] of flagshipHzRingByHostId.entries()) {
+        ring.visible = userLayerPrefs.habitableZone && hid === isolatedStarSystemHostId;
+      }
+      dynamicSystemGroup.visible = true;
+      if (dynamicHzRing) {
+        dynamicHzRing.visible = userLayerPrefs.habitableZone;
+      }
+    } else {
+      // Restore full macro Outer Space universe cleanly
+      layerGroups.galaxies.visible = userLayerPrefs.galaxies;
+      layerGroups.blackHoles.visible = userLayerPrefs.blackHoles;
+      layerGroups.nebulae.visible = userLayerPrefs.nebulae;
+      layerGroups.cosmicWeb.visible = userLayerPrefs.cosmicWeb;
+      layerGroups.stars.visible = userLayerPrefs.stars;
+      labelsGroup.visible = userLayerPrefs.labels;
+
+      if (nasaStarfieldPoints) nasaStarfieldPoints.visible = true;
+      for (const grp of staticStarGroups.values()) {
+        grp.visible = true;
+      }
+      // Keep Green Belt rings hidden in macro Outer Space view so they never clip macro objects or black holes!
+      for (const ring of flagshipHzRingByHostId.values()) {
+        ring.visible = false;
+      }
+      dynamicSystemGroup.visible = false;
+      if (dynamicHzRing) {
+        dynamicHzRing.visible = false;
+      }
+    }
+  }
+
+  function clearDynamicStarSystem() {
+    if (dynamicSystemGroup.children.length > 0) {
+      disposeObjectTree(dynamicSystemGroup, protectedTextures);
+      dynamicSystemGroup.clear();
+    }
+    for (const id of dynamicEntryIds) {
+      objectRegistry.delete(id);
+    }
+    for (const le of dynamicLabelEntries) {
+      labelsGroup.remove(le.sprite);
+      le.tex.dispose();
+      le.mat.dispose();
+    }
+    dynamicLabelEntries.length = 0;
+    dynamicEntryIds.length = 0;
+    dynamicStarMaterials.length = 0;
+    dynamicExoplanetMaterials.length = 0;
+    dynamicOrbitingBodies.length = 0;
+    dynamicHzRing = null;
+    dynamicHzOuterRadius = 0;
+    mountedDynamicHostId = null;
+  }
+
+  function mountStarSystemForHost(hostId) {
+    if (!nasaCatalog || !hostId) return;
+    const bundle = nasaCatalog.systemByHostId.get(hostId);
+    if (!bundle) return;
+    if (mountedDynamicHostId === hostId) return;
+
+    clearDynamicStarSystem();
+    mountedDynamicHostId = hostId;
+
+    const { hostObj, rawSystem, planets, orbitMapper } = bundle;
+    const hostWorldPos = new THREE.Vector3(...hostObj.scenePos);
+
+    const sysRoot = new THREE.Group();
+    sysRoot.position.copy(hostWorldPos);
+    dynamicSystemGroup.add(sysRoot);
+
+    const isFlagshipHost = objectRegistry.has(hostId);
+
+    // 1. Mount dynamic Host Star photosphere (plus companion star for binary/multi-star systems)
+    if (!isFlagshipHost) {
+      const st = createSpectralStarObject(hostObj);
+      sysRoot.add(st.group);
+      dynamicStarMaterials.push(st.material);
+
+      // Subtle binary companion star if sy_snum >= 2
+      if ((hostObj.starCount || 1) >= 2) {
+        const compObj = {
+          id: `${hostId}-companion`,
+          sceneRadius: Math.max(1.3, hostObj.sceneRadius * 0.45),
+          starTempK: Math.max(2600, Math.round((hostObj.starTempK || 5200) * 0.72)),
+          luminositySolar: Math.max(0.01, (hostObj.luminositySolar || 0.5) * 0.18),
+        };
+        const comp = createSpectralStarObject(compObj);
+        comp.group.position.set(hostObj.sceneRadius * 2.15, 0.4, -hostObj.sceneRadius * 1.1);
+        sysRoot.add(comp.group);
+        dynamicStarMaterials.push(comp.material);
+      }
+
+      objectRegistry.set(hostId, {
+        obj: hostObj,
+        group: st.group,
+        hitSphere: st.hitSphere,
+        worldPos: hostWorldPos.clone(),
+        layerKey: "stars",
+      });
+      dynamicEntryIds.push(hostId);
+      registerLabelForObject(hostObj, dynamicLabelEntries);
+    }
+
+    // 2. Mount Physics-Calculated Kopparapu Habitable Zone ("Green Belt") Ring
+    if (!isFlagshipHost && rawSystem.hz && rawSystem.hz.length === 4) {
+      const hzInOpt = orbitMapper.mapAu(rawSystem.hz[0]);
+      const hzInCons = orbitMapper.mapAu(rawSystem.hz[1]);
+      const hzOutCons = orbitMapper.mapAu(rawSystem.hz[2]);
+      const hzOutOpt = orbitMapper.mapAu(rawSystem.hz[3]);
+      dynamicHzRing = createHabitableZoneRing(hzInOpt, hzInCons, hzOutCons, hzOutOpt);
+      dynamicHzRing.visible = userLayerPrefs.habitableZone;
+      dynamicHzOuterRadius = hzOutOpt;
+      sysRoot.add(dynamicHzRing);
+    }
+
+    // 3. Mount EVERY confirmed exoplanet in this star system on hairline Keplerian elliptical orbits
+    for (let i = 0; i < planets.length; i += 1) {
+      const plObj = planets[i];
+      if (objectRegistry.has(plObj.id)) continue; // Already mounted statically as a flagship planet!
+
+      const ecc = Math.max(0, Math.min(0.62, Number(plObj.eccentricity) || 0));
+      const incRad = Number.isFinite(plObj.inclinationDeg)
+        ? THREE.MathUtils.clamp(((plObj.inclinationDeg - 90) * Math.PI) / 180, -0.26, 0.26)
+        : ((i % 3) - 1) * 0.035;
+
+      const orbitColor = plObj.inHabitableZone ? "#34d399" : "#cbd5e1";
+      const orbitOpacity = plObj.inHabitableZone ? 0.36 : 0.22;
+      const orbitLine = buildHairlineOrbit(
+        plObj.orbitRadius,
+        orbitColor,
+        orbitOpacity,
+        ecc,
+        incRad
+      );
+      sysRoot.add(orbitLine);
+
+      const built = createExoplanetObject(plObj, hostObj);
+      if (built.materials) {
+        for (const m of built.materials) {
+          if (m.uniforms?.uTime) dynamicExoplanetMaterials.push(m);
+        }
+      }
+
+      const ang = plObj.orbitPhase || 0;
+      const pSemi = plObj.orbitRadius * (1 - ecc * ecc);
+      const rNow = pSemi / (1 + ecc * Math.cos(ang));
+      const lx = Math.cos(ang) * rNow;
+      const zFlat = -Math.sin(ang) * rNow;
+      const ly = zFlat * Math.sin(incRad);
+      const lz = zFlat * Math.cos(incRad);
+
+      built.group.position.set(lx, ly, lz);
+      sysRoot.add(built.group);
+
+      const worldPos = new THREE.Vector3(
+        hostWorldPos.x + lx,
+        hostWorldPos.y + ly,
+        hostWorldPos.z + lz
+      );
+      const entry = {
+        obj: plObj,
+        group: built.group,
+        mesh: built.mesh,
+        hitSphere: built.hitSphere,
+        parentPos: hostWorldPos,
+        worldPos,
+        orbitLine,
+        ecc,
+        incRad,
+        layerKey: "stars",
+      };
+      objectRegistry.set(plObj.id, entry);
+      dynamicEntryIds.push(plObj.id);
+      dynamicOrbitingBodies.push(entry);
+      registerLabelForObject(plObj, dynamicLabelEntries);
+    }
+  }
+
+  function setNasaCatalog(catalog) {
+    nasaCatalog = catalog;
+    if (!catalog) return;
+
+    // 1. Mount single-draw-call GPU Points layer for all ~4,877 NASA host stars
+    if (nasaStarfieldPoints) {
+      layerGroups.stars.remove(nasaStarfieldPoints);
+      nasaStarfieldPoints.geometry.dispose();
+      nasaStarfieldPoints.material.dispose();
+      nasaStarfieldPoints = null;
+    }
+    nasaStarfieldPoints = createNasaHostStarfieldPoints(
+      catalog.rawSystems,
+      circularStarTex
+    );
+    layerGroups.stars.add(nasaStarfieldPoints);
+
+    // 2. Attach physics-calculated Habitable Zone ("Green Belt") rings to our flagship exoplanet systems (shown ONLY when isolated inside that system!)
+    for (const r of flagshipHzRingByHostId.values()) {
+      r.parent?.remove(r);
+      disposeObjectTree(r, protectedTextures);
+    }
+    flagshipHzRingByHostId.clear();
+    flagshipHzOuterByHostId.clear();
+
+    const flagshipHostIds = ["proxima-centauri", "trappist-1", "kepler-186", "hd-189733"];
+    for (const hid of flagshipHostIds) {
+      const hostEntry = objectRegistry.get(hid);
+      const bundle = catalog.systemByHostId.get(hid);
+      if (!hostEntry || !bundle?.rawSystem?.hz) continue;
+
+      const [hInOpt, hInCons, hOutCons, hOutOpt] = bundle.rawSystem.hz;
+      let rInOpt;
+      let rInCons;
+      let rOutCons;
+      let rOutOpt;
+
+      if (hid === "trappist-1") {
+        const mapT = (au) => 7.4 + ((au - 0.0115) / (0.0619 - 0.0115)) * (27.6 - 7.4);
+        rInOpt = Math.max(6.2, mapT(hInOpt));
+        rInCons = Math.max(rInOpt, mapT(hInCons));
+        rOutCons = Math.max(rInCons + 1.2, mapT(hOutCons));
+        rOutOpt = Math.max(rOutCons + 1.0, mapT(hOutOpt));
+      } else if (hid === "proxima-centauri") {
+        const scale = 11.5 / 0.0485;
+        rInOpt = Math.max(6.4, hInOpt * scale);
+        rInCons = hInCons * scale;
+        rOutCons = hOutCons * scale;
+        rOutOpt = hOutOpt * scale;
+      } else if (hid === "kepler-186") {
+        const scale = 14.0 / 0.432;
+        rInOpt = Math.max(6.8, hInOpt * scale);
+        rInCons = hInCons * scale;
+        rOutCons = hOutCons * scale;
+        rOutOpt = hOutOpt * scale;
+      } else {
+        rInOpt = 21.5;
+        rInCons = 25.0;
+        rOutCons = 33.5;
+        rOutOpt = 39.5;
+      }
+
+      const ring = createHabitableZoneRing(rInOpt, rInCons, rOutCons, rOutOpt);
+      ring.visible = false;
+      hostEntry.group.add(ring);
+      flagshipHzRingByHostId.set(hid, ring);
+      flagshipHzOuterByHostId.set(hid, rOutOpt);
+    }
+
+    syncSceneIsolationVisibility();
+  }
+
+  function resolveEntryOrNasaMeta(id) {
+    if (!id) return null;
+    const reg = objectRegistry.get(id);
+    if (reg) return reg;
+    const item = nasaCatalog?.itemById?.get(id);
+    if (!item) return null;
+    const posArr =
+      item.scenePos ||
+      nasaCatalog.itemById.get(item.parentId)?.scenePos ||
+      [265, 6, 155];
+    return {
+      obj: item,
+      worldPos: new THREE.Vector3(posArr[0], posArr[1], posArr[2]),
+      layerKey: "stars",
+    };
+  }
+
   function flyTo(targetId) {
+    const targetMeta = resolveEntryOrNasaMeta(targetId)?.obj || null;
+    const isStarOrPlanet =
+      targetMeta &&
+      (targetMeta.kind === "star" || targetMeta.kind === "exoplanet");
+
+    if (isStarOrPlanet) {
+      // Isolate this individual star system so ZERO black holes, galaxies, nebulae, or Milky Way streams collide!
+      const hostToIsolate =
+        targetMeta.kind === "exoplanet" ? targetMeta.parentId : targetMeta.id;
+      isolatedStarSystemHostId = hostToIsolate;
+      if (nasaCatalog?.systemByHostId?.has(hostToIsolate)) {
+        mountStarSystemForHost(hostToIsolate);
+      } else {
+        clearDynamicStarSystem();
+      }
+      syncSceneIsolationVisibility();
+    } else {
+      // Flying to a macro object (Milky Way, Black Hole, Galaxy, Nebula, Pulsar) -> exit star isolation & restore macro scene!
+      isolatedStarSystemHostId = null;
+      clearDynamicStarSystem();
+      syncSceneIsolationVisibility();
+    }
+
     const dest = objectRegistry.get(targetId);
     if (!dest) return;
-    const origin = objectRegistry.get(currentFocusId) || dest;
+    const origin = resolveEntryOrNasaMeta(currentFocusId) || dest;
     const totalLy = computeCosmicDistanceLy(origin.obj, dest.obj);
 
     const startCamPos = camera.position.clone();
@@ -355,8 +852,9 @@ export function createOuterSpaceEngine(container, callbacks) {
       arriveYaw = Math.atan2(toHost.x, toHost.z) + 0.56;
       arrivePitch = 0.22;
     } else if (dest.obj.kind === "black-hole") {
-      arriveYaw = 0.28;
-      arrivePitch = 0.16;
+      // Grazing 10 deg elevation (8-12 deg range) at 4.8x shadow radius for iconic relativistic lensing framing
+      arriveYaw = 0.24;
+      arrivePitch = 0.175;
     }
 
     const arriveDist = dest.obj.viewDistance || dest.obj.sceneRadius * 4.0;
@@ -399,7 +897,126 @@ export function createOuterSpaceEngine(container, callbacks) {
     });
   }
 
+  function computeSystemOverviewDistance(hostId) {
+    const hostEntry = objectRegistry.get(hostId);
+    const hostRadius = hostEntry?.obj?.sceneRadius || 4.0;
+    let maxExtent = hostRadius * 4.2;
+
+    // Include outermost planet apastron orbit
+    for (const entry of objectRegistry.values()) {
+      if (entry.obj.parentId === hostId && entry.obj.orbitRadius) {
+        const ecc = Math.max(0, Math.min(0.62, Number(entry.ecc || entry.obj.eccentricity) || 0));
+        const apastron = entry.obj.orbitRadius * (1 + ecc);
+        if (apastron > maxExtent) maxExtent = apastron;
+      }
+    }
+
+    // Include outer Habitable Zone (Green Belt) boundary so the full emerald ring stays in frame
+    const hzOuter =
+      flagshipHzOuterByHostId.get(hostId) ||
+      (mountedDynamicHostId === hostId ? dynamicHzOuterRadius : 0);
+    if (hzOuter > maxExtent) maxExtent = hzOuter;
+
+    return Math.max(hostRadius * 7.5, maxExtent * 2.55);
+  }
+
+  function viewStarSystem(targetOrHostId) {
+    const meta = resolveEntryOrNasaMeta(targetOrHostId)?.obj || null;
+    if (!meta) return;
+    const hostId = meta.kind === "exoplanet" ? meta.parentId : meta.id;
+    if (!hostId) return;
+
+    const alreadyInSystem = isolatedStarSystemHostId === hostId;
+    isolatedStarSystemHostId = hostId;
+    if (nasaCatalog?.systemByHostId?.has(hostId)) {
+      mountStarSystemForHost(hostId);
+    } else {
+      clearDynamicStarSystem();
+    }
+    syncSceneIsolationVisibility();
+
+    const dest = objectRegistry.get(hostId);
+    if (!dest) return;
+    const origin = resolveEntryOrNasaMeta(currentFocusId) || dest;
+    const totalLy = alreadyInSystem ? 0 : computeCosmicDistanceLy(origin.obj, dest.obj);
+
+    const startCamPos = camera.position.clone();
+    const startLookAt = lookAtPoint.clone();
+
+    // Angled ~32 deg system overview framing outermost planet orbit + full Green Belt cleanly
+    const arriveYaw = alreadyInSystem ? orbitState.yaw + 0.14 : 0.46;
+    const arrivePitch = 0.56; // ~32 deg elevation (within 28-35 deg sweet spot)
+    const arriveDist = computeSystemOverviewDistance(hostId);
+
+    const sceneDist = dest.worldPos.distanceTo(startCamPos);
+    const midPoint = startCamPos.clone().lerp(dest.worldPos, 0.45);
+    midPoint.y += alreadyInSystem
+      ? Math.max(4, arriveDist * 0.12)
+      : Math.min(320, Math.max(8, sceneDist * 0.14));
+
+    const baseDurationSec = alreadyInSystem
+      ? 1.45
+      : sceneDist < 30
+        ? 2.0
+        : sceneDist < 220
+          ? 3.2
+          : Math.min(5.6, 4.0 + Math.log10(sceneDist) * 0.55);
+
+    flight = {
+      originName: origin.obj.name,
+      destId: dest.obj.id,
+      destName: `${dest.obj.name} System`,
+      startCamPos,
+      midPoint,
+      startLookAt,
+      arriveYaw,
+      arrivePitch,
+      arriveDist,
+      totalLy,
+      baseDurationSec,
+      progress: 0,
+    };
+    isTrackingPaused = false;
+
+    onFlightUpdate?.({
+      inFlight: true,
+      originName: flight.originName,
+      destName: flight.destName,
+      destId: dest.obj.id,
+      speedLyPerSec: 0,
+      remainingLy: totalLy,
+      etaSec: baseDurationSec / throttleMultiplier,
+      progress: 0,
+    });
+  }
+
+  function exitStarSystem() {
+    if (isolatedStarSystemHostId === null && mountedDynamicHostId === null) return;
+    isolatedStarSystemHostId = null;
+    clearDynamicStarSystem();
+    syncSceneIsolationVisibility();
+    flight = null;
+    currentFocusId = "milky-way";
+    orbitState.targetYaw = 0.42;
+    orbitState.targetPitch = 0.56;
+    orbitState.targetDistance = 1320;
+    isTrackingPaused = false;
+    onFlightUpdate?.({
+      inFlight: false,
+      originName: "",
+      destName: "Milky Way",
+      destId: "milky-way",
+      speedLyPerSec: 0,
+      remainingLy: 0,
+      etaSec: 0,
+      progress: 1,
+    });
+  }
+
   function zoomToOverview() {
+    isolatedStarSystemHostId = null;
+    clearDynamicStarSystem();
+    syncSceneIsolationVisibility();
     flight = null;
     currentFocusId = "milky-way";
     orbitState.targetYaw = 0.48;
@@ -424,7 +1041,7 @@ export function createOuterSpaceEngine(container, callbacks) {
       onFlightUpdate?.({
         inFlight: false,
         originName: "",
-        destName: OUTER_OBJECT_BY_ID.get(currentFocusId)?.name || "",
+        destName: resolveEntryOrNasaMeta(currentFocusId)?.obj?.name || "",
         destId: currentFocusId,
         speedLyPerSec: 0,
         remainingLy: 0,
@@ -448,13 +1065,16 @@ export function createOuterSpaceEngine(container, callbacks) {
 
   function setLayerVisibility(next) {
     if (!next) return;
-    if (typeof next.stars === "boolean") layerGroups.stars.visible = next.stars;
-    if (typeof next.nebulae === "boolean") layerGroups.nebulae.visible = next.nebulae;
-    if (typeof next.blackHoles === "boolean")
-      layerGroups.blackHoles.visible = next.blackHoles;
-    if (typeof next.galaxies === "boolean") layerGroups.galaxies.visible = next.galaxies;
-    if (typeof next.cosmicWeb === "boolean")
-      layerGroups.cosmicWeb.visible = next.cosmicWeb;
+    if (typeof next.stars === "boolean") userLayerPrefs.stars = next.stars;
+    if (typeof next.labels === "boolean") userLayerPrefs.labels = next.labels;
+    if (typeof next.nebulae === "boolean") userLayerPrefs.nebulae = next.nebulae;
+    if (typeof next.blackHoles === "boolean") userLayerPrefs.blackHoles = next.blackHoles;
+    if (typeof next.galaxies === "boolean") userLayerPrefs.galaxies = next.galaxies;
+    if (typeof next.cosmicWeb === "boolean") userLayerPrefs.cosmicWeb = next.cosmicWeb;
+    if (typeof next.habitableZone === "boolean") {
+      userLayerPrefs.habitableZone = next.habitableZone;
+    }
+    syncSceneIsolationVisibility();
   }
 
   // === 5. POINTER INTERACTION (DRAG ORBIT, PROPORTIONAL WHEEL ZOOM, CLICK-ANYTHING PICK) ===
@@ -483,6 +1103,13 @@ export function createOuterSpaceEngine(container, callbacks) {
     for (const entry of objectRegistry.values()) {
       if (entry.obj.kind === "milky-way") continue;
       if (!layerGroups[entry.layerKey]?.visible) continue;
+      if (
+        isolatedStarSystemHostId !== null &&
+        entry.obj.id !== isolatedStarSystemHostId &&
+        entry.obj.parentId !== isolatedStarSystemHostId
+      ) {
+        continue;
+      }
       projVec.copy(entry.worldPos).project(camera);
       if (projVec.z < -1 || projVec.z > 1) continue;
       const sx = (projVec.x * 0.5 + 0.5) * rect.width;
@@ -514,11 +1141,42 @@ export function createOuterSpaceEngine(container, callbacks) {
     for (const entry of objectRegistry.values()) {
       if (!entry.hitSphere) continue;
       if (!layerGroups[entry.layerKey]?.visible) continue;
+      if (
+        isolatedStarSystemHostId !== null &&
+        entry.obj.id !== isolatedStarSystemHostId &&
+        entry.obj.parentId !== isolatedStarSystemHostId
+      ) {
+        continue;
+      }
       pickMeshes.push(entry.hitSphere);
     }
     const hits = raycaster.intersectObjects(pickMeshes, false);
     if (hits.length > 0) {
       return hits[0].object.userData?.objectId || null;
+    }
+
+    // 3. Ultra-fast screen-space pick across all ~4,877 NASA exoplanet host stars (ONLY in macro view!)
+    if (
+      isolatedStarSystemHostId === null &&
+      layerGroups.stars.visible &&
+      nasaCatalog?.rawSystems?.length
+    ) {
+      let bestNasaId = null;
+      let bestDist = 14;
+      const systems = nasaCatalog.rawSystems;
+      for (let i = 0; i < systems.length; i += 1) {
+        const sys = systems[i];
+        projVec.set(sys.p[0], sys.p[1], sys.p[2]).project(camera);
+        if (projVec.z < -1 || projVec.z > 1) continue;
+        const sx = (projVec.x * 0.5 + 0.5) * rect.width;
+        const sy = (-projVec.y * 0.5 + 0.5) * rect.height;
+        const d = Math.hypot(px - sx, py - sy);
+        if (d < bestDist) {
+          bestDist = d;
+          bestNasaId = sys.id;
+        }
+      }
+      if (bestNasaId) return bestNasaId;
     }
 
     return null;
@@ -614,37 +1272,43 @@ export function createOuterSpaceEngine(container, callbacks) {
   let rafId = null;
   let lastFrameMs = performance.now();
   let elapsedSec = 0;
+  const tmpCamLocal = new THREE.Vector3();
 
   const loop = (nowMs) => {
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) * 0.001));
     lastFrameMs = nowMs;
     elapsedSec += dtSec;
 
-    // 1. Animate spectral stellar photospheres
+    // 1. Animate spectral stellar photospheres & subtle exoplanet cloud / jet drift
     for (let i = 0; i < animatedStarMaterials.length; i += 1) {
       animatedStarMaterials[i].uniforms.uTime.value = elapsedSec;
     }
-
-    // 2. Animate gravitational-lensing black hole accretion disks & orient lensing billboards toward camera
-    for (let i = 0; i < animatedBlackHoles.length; i += 1) {
-      const bh = animatedBlackHoles[i];
-      for (let m = 0; m < bh.materials.length; m += 1) {
-        bh.materials[m].uniforms.uTime.value = elapsedSec;
-      }
-      bh.lensingQuad.quaternion.copy(camera.quaternion);
+    for (let i = 0; i < dynamicStarMaterials.length; i += 1) {
+      dynamicStarMaterials[i].uniforms.uTime.value = elapsedSec;
+    }
+    for (let i = 0; i < animatedExoplanetMaterials.length; i += 1) {
+      animatedExoplanetMaterials[i].uniforms.uTime.value = elapsedSec;
+    }
+    for (let i = 0; i < dynamicExoplanetMaterials.length; i += 1) {
+      dynamicExoplanetMaterials[i].uniforms.uTime.value = elapsedSec;
     }
 
-    // 3. Rapidly spin Crab Pulsar synchrotron lighthouse beams
+    // 2. Animate pulsar beams & Centaurus A relativistic radio jets
     for (let i = 0; i < animatedPulsars.length; i += 1) {
-      animatedPulsars[i].beamPivot.rotation.y += dtSec * 14.0;
+      const p = animatedPulsars[i];
+      p.beamPivot.rotation.y += dtSec * 14.0;
+      if (p.beamMaterial) p.beamMaterial.uniforms.uTime.value = elapsedSec;
+    }
+    for (let i = 0; i < animatedJetMaterials.length; i += 1) {
+      animatedJetMaterials[i].uniforms.uTime.value = elapsedSec;
     }
 
-    // 4. Slow stately rotation of Milky Way spiral starfield
-    if (milkyWayStars) {
-      milkyWayStars.rotation.y += dtSec * 0.004;
+    // 3. Galaxies remain majestically still (imperceptible 0.0003 rad/s drift, ZERO pinwheel spinning!)
+    if (milkyWayGroup) {
+      milkyWayGroup.rotation.y += dtSec * 0.0003;
     }
 
-    // 5. Update orbiting exoplanets & Sirius B binary
+    // 4. Update orbiting exoplanets (static flagship + dynamically mounted NASA star system)
     for (let i = 0; i < orbitingBodies.length; i += 1) {
       const entry = orbitingBodies[i];
       const o = entry.obj;
@@ -657,8 +1321,40 @@ export function createOuterSpaceEngine(container, callbacks) {
         entry.parentPos.y,
         entry.parentPos.z + lz
       );
+      if (entry.mesh && o.kind === "exoplanet") {
+        if (o.id === "kepler-186f") {
+          entry.mesh.rotation.y += dtSec * 0.045;
+        } else {
+          entry.mesh.rotation.y = ang + Math.PI;
+        }
+      }
+    }
+
+    for (let i = 0; i < dynamicOrbitingBodies.length; i += 1) {
+      const entry = dynamicOrbitingBodies[i];
+      const o = entry.obj;
+      const ang = (o.orbitPhase || 0) + (elapsedSec / (o.orbitPeriodSec || 45)) * Math.PI * 2;
+      const e = entry.ecc || 0;
+      const incRad = entry.incRad || 0;
+      const pSemi = o.orbitRadius * (1 - e * e);
+      const rNow = pSemi / (1 + e * Math.cos(ang));
+      const lx = Math.cos(ang) * rNow;
+      const zFlat = -Math.sin(ang) * rNow;
+      const ly = zFlat * Math.sin(incRad);
+      const lz = zFlat * Math.cos(incRad);
+
+      entry.group.position.set(lx, ly, lz);
+      entry.worldPos.set(
+        entry.parentPos.x + lx,
+        entry.parentPos.y + ly,
+        entry.parentPos.z + lz
+      );
       if (entry.mesh) {
-        entry.mesh.rotation.y += dtSec * 0.16;
+        if ((o.orbitalPeriodDays || 40) < 25) {
+          entry.mesh.rotation.y = ang + Math.PI; // Tidally locked close-in world
+        } else {
+          entry.mesh.rotation.y += dtSec * 0.06;
+        }
       }
     }
 
@@ -758,7 +1454,7 @@ export function createOuterSpaceEngine(container, callbacks) {
       }
 
       if (!isDragging && !isTrackingPaused) {
-        orbitState.targetYaw += 0.028 * dtSec;
+        orbitState.targetYaw += 0.012 * dtSec;
       }
 
       const damp = Math.min(1, dtSec * 8.5);
@@ -790,6 +1486,178 @@ export function createOuterSpaceEngine(container, callbacks) {
     streakMat.opacity = streakStrength * 0.42;
     backdropGroup.position.copy(camera.position);
 
+    // Update 3D raymarched black hole shaders AFTER final camera position is computed (zero 1-frame lag!)
+    let nearestBh = null;
+    let nearestBhNormDist = Infinity;
+    for (let i = 0; i < animatedBlackHoles.length; i += 1) {
+      const bh = animatedBlackHoles[i];
+      for (let m = 0; m < bh.materials.length; m += 1) {
+        bh.materials[m].uniforms.uTime.value = elapsedSec;
+      }
+      tmpCamLocal.copy(camera.position);
+      bh.boundSphere.worldToLocal(tmpCamLocal);
+      bh.raymarchMat.uniforms.uCamLocal.value.copy(tmpCamLocal);
+
+      if (isolatedStarSystemHostId === null && layerGroups.blackHoles.visible && bh.worldPos) {
+        const d = camera.position.distanceTo(bh.worldPos);
+        const normD = d / Math.max(1, bh.obj.sceneRadius);
+        if (normD < nearestBhNormDist) {
+          nearestBhNormDist = normD;
+          nearestBh = { bh, camDist: d };
+        }
+      }
+    }
+
+    // Throttled (~12fps) real-time Schwarzschild Gravitational Time Dilation & audio proximity telemetry
+    if (onBlackHoleTelemetry && nowMs - lastBhEmitMs > 80) {
+      lastBhEmitMs = nowMs;
+      const focusIsBh =
+        isolatedStarSystemHostId === null &&
+        (objectRegistry.get(currentFocusId)?.obj?.kind === "black-hole" ||
+          objectRegistry.get(selectedId)?.obj?.kind === "black-hole");
+      const activeBh =
+        nearestBh && (nearestBhNormDist < 18 || focusIsBh) ? nearestBh : null;
+
+      if (activeBh) {
+        const bhObj = activeBh.bh.obj;
+        const minCamDist = bhObj.sceneRadius * 2.1;
+        const normZoom = Math.max(
+          0,
+          (activeBh.camDist - minCamDist) / (bhObj.sceneRadius * 1.4)
+        );
+        // Smoothly maps min zoom down near event horizon (r/r_s -> 1.00000000025 => ~7.2 yrs/hr)
+        // through photon sphere (1.5 r_s) and ISCO (3.0 r_s) out to far orbit (>15 r_s)
+        const rOverRs = 1.00000000025 + Math.pow(normZoom, 3.2) * 1.85;
+        const dilationFactor =
+          1.0 / Math.sqrt(Math.max(1e-10, 1.0 - 1.0 / rOverRs));
+        const escapeVelPctC = Math.min(99.99, Math.sqrt(1.0 / rOverRs) * 100);
+        const proximity = THREE.MathUtils.clamp(
+          1 - (activeBh.camDist - minCamDist) / (bhObj.sceneRadius * 14),
+          0,
+          1
+        );
+
+        wasNearBlackHole = true;
+        onBlackHoleTelemetry({
+          active: true,
+          id: bhObj.id,
+          name: bhObj.name,
+          rOverRs,
+          dilationFactor,
+          escapeVelPctC,
+          proximity,
+        });
+      } else if (wasNearBlackHole) {
+        wasNearBlackHole = false;
+        onBlackHoleTelemetry({
+          active: false,
+          id: null,
+          name: "",
+          rOverRs: 999,
+          dilationFactor: 1,
+          escapeVelPctC: 0,
+          proximity: 0,
+        });
+      }
+    }
+
+    // Subtle click-to-select glow from afar -> fades completely to 0 when flying to or orbiting the object!
+    let targetHaloOpacity = 0;
+    const flyingToSelected = Boolean(
+      flight && selectedId && flight.destId === selectedId
+    );
+    const parkedAtSelected = Boolean(
+      !flight && selectedId && currentFocusId === selectedId
+    );
+    const selEntry =
+      selectedId && selectedId !== "milky-way"
+        ? resolveEntryOrNasaMeta(selectedId)
+        : null;
+
+    if (
+      selEntry &&
+      !flyingToSelected &&
+      !parkedAtSelected &&
+      layerGroups[selEntry.layerKey]?.visible
+    ) {
+      const camDist = camera.position.distanceTo(selEntry.worldPos);
+      const viewRef =
+        selEntry.obj.viewDistance || selEntry.obj.sceneRadius * 4.0;
+      const fadeThreshold = Math.max(viewRef * 1.25, 12);
+      if (camDist > fadeThreshold) {
+        selectionShadowHalo.position.copy(selEntry.worldPos);
+        const minScale = Math.max(selEntry.obj.sceneRadius * 2.55, 6);
+        const haloScale = Math.max(minScale, camDist * 0.068);
+        selectionShadowHalo.scale.set(haloScale, haloScale, 1);
+        targetHaloOpacity = THREE.MathUtils.clamp(
+          (camDist - fadeThreshold) / Math.max(8, fadeThreshold * 0.45),
+          0,
+          0.88
+        );
+      }
+    }
+    selectionShadowMat.opacity +=
+      (targetHaloOpacity - selectionShadowMat.opacity) *
+      Math.min(1, dtSec * 8.5);
+    selectionShadowHalo.visible = selectionShadowMat.opacity > 0.015;
+
+    // Update floating 3D name tags ONLY when `Labels` toggle is ON
+    if (userLayerPrefs.labels) {
+      const updateLabelList = (list) => {
+        for (let i = 0; i < list.length; i += 1) {
+          const le = list[i];
+          const entry = objectRegistry.get(le.id);
+          if (!entry || !layerGroups[entry.layerKey]?.visible) {
+            le.sprite.visible = false;
+            continue;
+          }
+          if (isolatedStarSystemHostId !== null) {
+            const belongs =
+              entry.obj.id === isolatedStarSystemHostId ||
+              entry.obj.parentId === isolatedStarSystemHostId;
+            if (!belongs) {
+              le.sprite.visible = false;
+              continue;
+            }
+          } else if (entry.obj.kind === "exoplanet") {
+            // In wide macro view, hide individual exoplanet labels so only star systems & macro landmarks read cleanly
+            le.sprite.visible = false;
+            continue;
+          }
+
+          const camDist = camera.position.distanceTo(entry.worldPos);
+          const maxDist =
+            entry.obj.category === "galaxies"
+              ? 18000
+              : entry.obj.category === "black-holes"
+                ? 14000
+                : entry.obj.category === "nebulae"
+                  ? 5500
+                  : entry.obj.kind === "exoplanet"
+                    ? 240
+                    : 2600;
+          const show = camDist < maxDist && camDist > (entry.obj.sceneRadius || 1) * 1.1;
+          le.sprite.visible = show;
+          if (show) {
+            le.sprite.position.set(
+              entry.worldPos.x,
+              entry.worldPos.y + le.yOffset,
+              entry.worldPos.z
+            );
+            const sc = THREE.MathUtils.clamp(camDist * 0.036, 0.9, 185);
+            le.sprite.scale.set(sc * 4.8, sc * 0.84, 1);
+            le.mat.opacity = THREE.MathUtils.clamp(
+              1 - (camDist / maxDist) * 0.6,
+              0.3,
+              0.88
+            );
+          }
+        }
+      };
+      updateLabelList(staticLabelEntries);
+      updateLabelList(dynamicLabelEntries);
+    }
+
     composer.render();
     rafId = window.requestAnimationFrame(loop);
   };
@@ -798,9 +1666,12 @@ export function createOuterSpaceEngine(container, callbacks) {
 
   return {
     flyTo,
+    viewStarSystem,
+    exitStarSystem,
     zoomToOverview,
     zoomByFactor: applyZoomFactor,
     setContinuousZoom,
+    setNasaCatalog,
     setThrottle: (m) => {
       throttleMultiplier = Math.max(0.5, Math.min(8, Number(m) || 1));
     },
@@ -814,6 +1685,18 @@ export function createOuterSpaceEngine(container, callbacks) {
     getSelectedId: () => selectedId,
     dispose() {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      clearDynamicStarSystem();
+      if (nasaStarfieldPoints) {
+        nasaStarfieldPoints.geometry.dispose();
+        nasaStarfieldPoints.material.dispose();
+      }
+      for (const r of flagshipHzRingByHostId.values()) {
+        disposeObjectTree(r, protectedTextures);
+      }
+      for (const le of staticLabelEntries) {
+        le.tex.dispose();
+        le.mat.dispose();
+      }
       domEl.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
@@ -823,8 +1706,42 @@ export function createOuterSpaceEngine(container, callbacks) {
       for (const tex of loadedTextures) {
         tex.dispose();
       }
+      selectionBorderTex.dispose();
+      selectionShadowMat.dispose();
+      // Full GPU scene cleanup + forceContextLoss so Outer Space never leaks WebGL contexts into CesiumJS
+      const disposedTex = new Set(loadedTextures);
+      scene.traverse((node) => {
+        if (node.geometry && typeof node.geometry.dispose === "function") {
+          node.geometry.dispose();
+        }
+        const mats = Array.isArray(node.material)
+          ? node.material
+          : node.material
+            ? [node.material]
+            : [];
+        for (const mat of mats) {
+          if (mat.map && !disposedTex.has(mat.map) && typeof mat.map.dispose === "function") {
+            disposedTex.add(mat.map);
+            mat.map.dispose();
+          }
+          if (mat.uniforms) {
+            for (const u of Object.values(mat.uniforms)) {
+              const v = u?.value;
+              if (v?.isTexture && !disposedTex.has(v)) {
+                disposedTex.add(v);
+                v.dispose();
+              }
+            }
+          }
+          if (typeof mat.dispose === "function") mat.dispose();
+        }
+      });
+      bloomPass.dispose();
+      composer.renderTarget1?.dispose();
+      composer.renderTarget2?.dispose();
       composer.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       if (domEl.parentNode === container) {
         container.removeChild(domEl);
       }

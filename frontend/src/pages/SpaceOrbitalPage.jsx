@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowLeft,
+  Calendar,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -11,15 +13,21 @@ import {
   Flame,
   Gauge,
   Globe2,
+  Leaf,
   Minus,
   Navigation,
   Orbit,
+  Pause,
+  Play,
   Plus,
   Radio,
+  RotateCcw,
   Satellite,
   Search,
   Sparkles,
   Tag,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -28,6 +36,7 @@ import {
   BODY_BY_ID,
   CATEGORY_FILTERS,
   CELESTIAL_BODIES,
+  EPHEMERIS_PRESETS,
   METEOR_SHOWERS,
   QUICK_JUMP_IDS,
   fetchEarthOrbitalCatalog,
@@ -36,11 +45,18 @@ import {
   formatEtaSec,
   formatTravelSpeed,
   getMeteorShowerActivity,
+  isSpacecraftLaunchedAt,
 } from "../utils/spaceCatalog";
+import {
+  formatRadialDistance,
+  formatReplayTargetDist,
+  formatTimeScale,
+} from "../utils/missionTrajectoryEngine";
 import {
   SPACE_SCENE_ENGINE_REV,
   createSpaceSceneEngine,
 } from "../utils/spaceSceneEngine";
+import { createSpaceAudioEngine } from "../utils/spaceAudioEngine";
 import SpaceObjectInspector from "../components/SpaceObjectInspector";
 
 const GLASS_SURFACE = {
@@ -61,6 +77,7 @@ const DOCK_SURFACE = {
 
 const LAYER_TOGGLES = [
   { id: "orbits", label: "Orbits", Icon: Orbit },
+  { id: "habitableZone", label: "Green Belt", Icon: Leaf, isHz: true },
   { id: "labels", label: "Labels", Icon: Tag },
   { id: "satellites", label: "Satellites", Icon: Satellite },
   { id: "debris", label: "Debris", Icon: AlertTriangle },
@@ -73,6 +90,39 @@ const ACTIVE_PILL = {
   borderColor: "rgba(56, 189, 248, 0.38)",
   boxShadow: "inset 0 0 12px rgba(56, 189, 248, 0.08)",
 };
+
+const ACTIVE_HZ_PILL = {
+  background: "rgba(16, 185, 129, 0.16)",
+  borderColor: "rgba(52, 211, 153, 0.45)",
+  boxShadow: "inset 0 0 12px rgba(16, 185, 129, 0.12)",
+};
+
+const ACTIVE_AMBER_PILL = {
+  background: "rgba(245, 158, 11, 0.16)",
+  borderColor: "rgba(251, 191, 36, 0.45)",
+  boxShadow: "inset 0 0 12px rgba(245, 158, 11, 0.12)",
+};
+
+function formatDatePillLabel(date, isLive) {
+  const d = date || new Date();
+  const str = d
+    .toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    })
+    .toUpperCase();
+  return isLive ? `${str} · LIVE` : str;
+}
+
+function toInputDateString(date) {
+  const d = date || new Date();
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 const SEARCH_DROPDOWN_SURFACE = {
   background: "rgba(8, 12, 22, 0.92)",
@@ -170,12 +220,24 @@ function getParentDisplayName(parentId) {
 }
 
 function SpaceOrbitalPage() {
+  const navigate = useNavigate();
   const mountRef = useRef(null);
   const engineRef = useRef(null);
   const searchBoxRef = useRef(null);
   const panelRef = useRef(null);
   const zoomHoldTimerRef = useRef(null);
   const zoomHeldRef = useRef(false);
+  const audioRef = useRef(null);
+  const datePopoverRef = useRef(null);
+  const dateTriggerRef = useRef(null);
+  const [isMuted, setIsMuted] = useState(true);
+
+  // Historical Ephemeris Date Scrubber (null = LIVE real-time clock)
+  const [simDate, setSimDate] = useState(null);
+  const [dateScrubberOpen, setDateScrubberOpen] = useState(false);
+
+  // Directed Cinematic Mission Trajectory Replay telemetry state
+  const [replayState, setReplayState] = useState(null);
 
   // Live CelesTrak GP Earth satellites & debris
   const [earthCatalog, setEarthCatalog] = useState({
@@ -192,17 +254,18 @@ function SpaceOrbitalPage() {
   });
 
   // Current visited body, exact parked camera target, panel mode ('global' vs 'sector') & selected object
-  const [focusBodyId, setFocusBodyId] = useState("moon");
-  const [parkedTargetId, setParkedTargetId] = useState("moon");
-  const [panelViewMode, setPanelViewMode] = useState("sector");
+  const [focusBodyId, setFocusBodyId] = useState("sun");
+  const [parkedTargetId, setParkedTargetId] = useState("sun");
+  const [panelViewMode, setPanelViewMode] = useState("global");
   const [selectedId, setSelectedId] = useState(null);
   const [hoveredId, setHoveredId] = useState(null);
   const [liveTelemetry, setLiveTelemetry] = useState(null);
 
-  // Unified bottom-dock scene layer toggles
+  // Unified bottom-dock scene layer toggles (Orbits, Green Belt, Satellites, Debris, Meteors, Belts ON; Labels OFF)
   const [layers, setLayers] = useState({
     orbits: true,
-    labels: true,
+    habitableZone: true,
+    labels: false,
     satellites: true,
     debris: true,
     meteors: true,
@@ -212,9 +275,9 @@ function SpaceOrbitalPage() {
   // Spaceship flight telemetry & controls
   const [flightState, setFlightState] = useState({
     inFlight: false,
-    originName: "Moon",
-    destName: "Moon",
-    destId: "moon",
+    originName: "Solar System",
+    destName: "Solar System",
+    destId: "sun",
     speedKms: 0,
     remainingKm: 0,
     etaSec: 0,
@@ -229,6 +292,16 @@ function SpaceOrbitalPage() {
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [panelFilterQuery, setPanelFilterQuery] = useState("");
+
+  // Initialize procedural Web Audio engine (muted by default; AudioContext starts only on user click)
+  useEffect(() => {
+    const audio = createSpaceAudioEngine();
+    audioRef.current = audio;
+    return () => {
+      audio.dispose();
+      audioRef.current = null;
+    };
+  }, []);
 
   // Load 2-hour cached CelesTrak GP Earth satellite & debris catalog + 6-hour cached NASA/JPL NEOs
   useEffect(() => {
@@ -343,7 +416,7 @@ function SpaceOrbitalPage() {
       noradId: null,
     }));
 
-    return [
+    const allCombined = [
       ...bodyEntries,
       ...missionEntries,
       ...showerEntries,
@@ -351,7 +424,9 @@ function SpaceOrbitalPage() {
       ...cometEntries,
       ...earthSatEntries,
     ];
-  }, [earthCatalog.objects, neoCatalog.objects]);
+    if (!simDate) return allCombined;
+    return allCombined.filter((obj) => isSpacecraftLaunchedAt(obj, simDate));
+  }, [earthCatalog.objects, neoCatalog.objects, simDate]);
 
   const objectById = useMemo(
     () => new Map(allObjects.map((item) => [item.id, item])),
@@ -380,6 +455,9 @@ function SpaceOrbitalPage() {
       },
       onHoverChange: (id) => {
         setHoveredId(id);
+      },
+      onReplayUpdate: (status) => {
+        setReplayState(status?.active ? status : null);
       },
       onArrival: (arrivedId, hostBodyId) => {
         setParkedTargetId(arrivedId);
@@ -451,6 +529,68 @@ function SpaceOrbitalPage() {
       window.removeEventListener("keydown", handleKey);
     };
   }, [globalSearchOpen]);
+
+  // Close date scrubber popover on outside click or Escape
+  useEffect(() => {
+    if (!dateScrubberOpen) return undefined;
+    const onDown = (e) => {
+      if (
+        datePopoverRef.current &&
+        !datePopoverRef.current.contains(e.target) &&
+        !(dateTriggerRef.current && dateTriggerRef.current.contains(e.target))
+      ) {
+        setDateScrubberOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setDateScrubberOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [dateScrubberOpen]);
+
+  const handleSelectEphemerisDate = useCallback((nextDate, focusId = null) => {
+    setSimDate(nextDate);
+    engineRef.current?.setSimulationDate(nextDate);
+    if (nextDate && selectedId && !isSpacecraftLaunchedAt(selectedId, nextDate)) {
+      setSelectedId(null);
+    }
+    if (focusId) {
+      engineRef.current?.flyTo(focusId);
+    }
+  }, [selectedId]);
+
+  const handleStartMissionReplay = useCallback((obj) => {
+    if (!obj) return;
+    setDateScrubberOpen(false);
+    engineRef.current?.startMissionReplay(obj);
+  }, []);
+
+  const handleToggleReplayPause = useCallback(() => {
+    if (!replayState?.active) return;
+    engineRef.current?.setReplayPaused(!replayState.paused);
+  }, [replayState]);
+
+  const handleReplaySpeedChange = useCallback((mult) => {
+    engineRef.current?.setReplaySpeed(mult);
+  }, []);
+
+  const handleSeekReplay = useCallback((e) => {
+    const val = Number(e.target.value) / 1000;
+    engineRef.current?.seekMissionReplay(val);
+  }, []);
+
+  const handleRestartReplay = useCallback(() => {
+    engineRef.current?.restartMissionReplay();
+  }, []);
+
+  const handleExitReplay = useCallback(() => {
+    engineRef.current?.stopMissionReplay({ parkAtTarget: true });
+  }, []);
 
   // Fly straight to any celestial body (drilling into its sector list) or spacecraft/meteor (opening its inspector)
   const handleFlyTo = useCallback((targetId, { inspect = false } = {}) => {
@@ -608,6 +748,14 @@ function SpaceOrbitalPage() {
       return nextPaused;
     });
   }, [selectedId]);
+
+  const handleToggleSound = useCallback(() => {
+    setIsMuted((prev) => {
+      const nextMuted = !prev;
+      audioRef.current?.setMuted(nextMuted);
+      return nextMuted;
+    });
+  }, []);
 
   // Relevance-ranked global search across all planets, moons, probes, stations, satellites & debris:
   // 0: Exact name match | 1: Name starts with query | 2: Word-boundary match | 3: Substring in name | 4: Parent/agency/NORAD
@@ -949,7 +1097,7 @@ function SpaceOrbitalPage() {
       </div>
 
       {/* Compact Floating Transit Telemetry Pill (Shown directly above bottom dock ONLY during flight) */}
-      {flightState.inFlight && (
+      {flightState.inFlight && !replayState?.active && (
         <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
           <div
             style={DOCK_SURFACE}
@@ -980,15 +1128,280 @@ function SpaceOrbitalPage() {
         </div>
       )}
 
+      {/* Directed Cinematic Mission Trajectory Replay HUD (Live Vis-Viva, Laplace SOI & Decoupled Time-Scale) */}
+      {replayState?.active && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+          <div
+            style={DOCK_SURFACE}
+            className="pointer-events-auto w-full max-w-3xl rounded-2xl border-amber-400/25 px-4 py-3 text-xs shadow-2xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="inline-flex h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-300" />
+                <span className="truncate font-bold tracking-wide text-white">
+                  {replayState.name}
+                </span>
+                <span className="hidden h-3 w-px bg-white/15 sm:inline-block" />
+                <span className="truncate font-mono text-[10px] font-semibold tracking-wider text-amber-200 uppercase">
+                  STAGE {replayState.stageNum}/{replayState.totalStages} · {replayState.stageTitle}
+                </span>
+                <span className="hidden font-mono text-[10px] text-slate-400 md:inline">
+                  · {replayState.dateLabel}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {/* Decoupled Playback Speed Selector: 0.5x / 1x / 2x */}
+                <div className="flex items-center gap-0.5 rounded-lg border border-white/12 bg-black/40 p-0.5">
+                  {[0.5, 1, 2].map((mult) => {
+                    const active = (replayState.playbackSpeed || 1) === mult;
+                    return (
+                      <button
+                        key={mult}
+                        type="button"
+                        onClick={() => handleReplaySpeedChange(mult)}
+                        className={`cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
+                          active
+                            ? "bg-sky-500/25 text-sky-100"
+                            : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {mult}×
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleToggleReplayPause}
+                  aria-label={replayState.paused ? "Resume mission replay" : "Pause mission replay"}
+                  title={replayState.paused ? "Resume replay" : "Pause replay"}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2 py-1 font-mono text-[9.5px] font-semibold text-white transition-colors hover:border-sky-400/50 hover:bg-sky-500/20"
+                >
+                  {replayState.paused ? <Play size={11} /> : <Pause size={11} />}
+                  <span>{replayState.paused ? "PLAY" : "PAUSE"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRestartReplay}
+                  aria-label="Restart mission replay"
+                  title="Restart from launch"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/12 bg-white/[0.06] px-2 py-1 font-mono text-[9.5px] font-semibold text-slate-200 transition-colors hover:border-white/25 hover:bg-white/12 hover:text-white"
+                >
+                  <RotateCcw size={11} />
+                  <span className="hidden sm:inline">RESTART</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExitReplay}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/15 px-2.5 py-1 font-mono text-[9.5px] font-semibold text-rose-100 transition-colors hover:border-rose-300/70 hover:bg-rose-500/25 hover:text-white"
+                >
+                  <X size={11} />
+                  <span>EXIT</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Live Physics Strip: Dominant Gravity (Laplace SOI) + Radial Distance r + Vis-Viva Velocity + Time Scale */}
+            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-12">
+              <div className="min-w-0 rounded-xl border border-amber-400/20 bg-amber-500/[0.08] px-2.5 py-1.5 sm:col-span-5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono text-[8.5px] tracking-[0.14em] text-amber-300/90 uppercase">
+                    Dominant Gravity · Laplace SOI
+                  </p>
+                  <span className="font-mono text-[9px] font-semibold tabular-nums text-amber-100">
+                    r = {formatRadialDistance(replayState.rKm, replayState.soiBodyId)}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[10.5px] font-bold text-white">
+                  {replayState.gravityBody}{" "}
+                  <span className="font-medium text-amber-200">
+                    ({replayState.gravityPhase})
+                  </span>
+                </p>
+              </div>
+
+              <div className="min-w-0 rounded-xl border border-sky-400/20 bg-sky-500/[0.07] px-2.5 py-1.5 sm:col-span-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono text-[8.5px] tracking-[0.12em] text-sky-300/90 uppercase">
+                    Vis-Viva Velocity ({replayState.soiBodyId === "sun" ? "Helio" : `${replayState.gravityBody} Rel`})
+                  </p>
+                </div>
+                <div className="mt-0.5 flex items-baseline gap-2">
+                  <span className="font-mono text-[11.5px] font-bold tabular-nums text-white">
+                    {replayState.velocityKms.toFixed(2)} km/s
+                  </span>
+                  {!replayState.isEarthLaunch &&
+                    replayState.soiBodyId !== "sun" &&
+                    Number.isFinite(replayState.helioVelocityKms) && (
+                      <span className="truncate font-mono text-[9.5px] tabular-nums text-sky-200/90">
+                        · Helio {replayState.helioVelocityKms.toFixed(1)} km/s
+                      </span>
+                    )}
+                </div>
+              </div>
+
+              <div className="min-w-0 rounded-xl border border-white/[0.08] bg-black/35 px-2.5 py-1.5 sm:col-span-3">
+                <div className="flex items-center justify-between gap-1">
+                  <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
+                    Time Scale
+                  </p>
+                  <span className="truncate font-mono text-[8.5px] tabular-nums text-emerald-300">
+                    {formatReplayTargetDist(replayState.targetDistKm)}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-[10.5px] font-bold tabular-nums text-slate-100">
+                  {formatTimeScale(replayState.timeScaleSecPerSec)}
+                </p>
+              </div>
+            </div>
+
+            {/* Interactive Trajectory Scrubber */}
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <span className="font-mono text-[9.5px] tabular-nums text-slate-400">
+                {Math.round(replayState.progress * 100)}%
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1000}
+                value={Math.round(replayState.progress * 1000)}
+                onChange={handleSeekReplay}
+                aria-label="Mission trajectory replay progress"
+                className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-white/15 accent-amber-400"
+              />
+              <span className="hidden font-mono text-[9.5px] text-slate-400 sm:inline">
+                {replayState.targetName}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Historical Ephemeris Date Scrubber Popover (Anchored cleanly above bottom dock) */}
+      {dateScrubberOpen && !replayState?.active && (
+        <div className="pointer-events-none fixed inset-x-4 bottom-[4.75rem] z-30 flex justify-center">
+          <div
+            ref={datePopoverRef}
+            style={SEARCH_DROPDOWN_SURFACE}
+            className="pointer-events-auto w-full max-w-lg rounded-2xl p-3.5 text-xs shadow-2xl"
+          >
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Calendar size={13} className="text-sky-300" />
+                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-slate-200 uppercase">
+                  Historical Ephemeris Scrubber (1950 – 2100)
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelectEphemerisDate(null)}
+                  className={`cursor-pointer rounded-lg border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider uppercase transition-colors ${
+                    !simDate
+                      ? "border-emerald-400/45 bg-emerald-500/20 text-emerald-200"
+                      : "border-white/12 bg-white/[0.06] text-slate-200 hover:border-emerald-400/50 hover:bg-emerald-500/15 hover:text-emerald-100"
+                  }`}
+                >
+                  LIVE NOW
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDateScrubberOpen(false)}
+                  aria-label="Close date scrubber"
+                  className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+
+            {/* Native Date Input + Year Slider */}
+            <div className="mb-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-white/10 bg-black/35 px-3 py-2">
+              <input
+                type="date"
+                min="1950-01-01"
+                max="2100-12-31"
+                value={toInputDateString(simDate || new Date())}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const parsed = new Date(`${e.target.value}T12:00:00Z`);
+                  if (Number.isFinite(parsed.getTime())) {
+                    handleSelectEphemerisDate(parsed);
+                  }
+                }}
+                aria-label="Select ephemeris date"
+                className="cursor-pointer rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] font-semibold text-white focus:border-sky-400/60 focus:outline-none"
+              />
+              <div className="flex min-w-[140px] flex-1 items-center gap-2">
+                <span className="font-mono text-[9.5px] text-slate-400">1950</span>
+                <input
+                  type="range"
+                  min={1950}
+                  max={2100}
+                  value={(simDate || new Date()).getUTCFullYear()}
+                  onChange={(e) => {
+                    const yr = Number(e.target.value);
+                    const cur = simDate || new Date();
+                    const next = new Date(
+                      Date.UTC(yr, cur.getUTCMonth(), Math.min(28, cur.getUTCDate()), 12, 0, 0)
+                    );
+                    handleSelectEphemerisDate(next);
+                  }}
+                  aria-label="Scrub ephemeris year"
+                  className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-white/15 accent-sky-400"
+                />
+                <span className="font-mono text-[9.5px] text-slate-400">2100</span>
+              </div>
+            </div>
+
+            {/* Quick Historical Preset Chips */}
+            <p className="mb-1.5 font-mono text-[9px] tracking-[0.12em] text-slate-400 uppercase">
+              Historical &amp; Future Ephemeris Benchmarks
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {EPHEMERIS_PRESETS.map((preset) => {
+                const presetDate = new Date(preset.iso);
+                const isSelected =
+                  simDate &&
+                  toInputDateString(simDate) === toInputDateString(presetDate);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      handleSelectEphemerisDate(presetDate, preset.focusId)
+                    }
+                    className={`cursor-pointer rounded-xl border px-2.5 py-1.5 text-left transition-all duration-150 ${
+                      isSelected
+                        ? "border-amber-300/65 bg-amber-500/20 text-amber-50"
+                        : "border-white/10 bg-white/[0.04] text-slate-200 hover:border-sky-400/50 hover:bg-sky-500/15 hover:text-white"
+                    }`}
+                  >
+                    <span className="block text-[10.5px] font-semibold leading-tight">
+                      {preset.label}
+                    </span>
+                    <span className="block font-mono text-[9px] text-slate-400">
+                      {preset.dateLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Unified Main-Screen Bottom Control Dock (All Layer Toggles + Flight & Camera Controls) */}
       <div className="pointer-events-none fixed inset-x-4 bottom-4 z-20 flex justify-center">
         <div
           style={DOCK_SURFACE}
           className="pointer-events-auto flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-2xl px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {/* Scene Layer Toggles: Orbits, Labels, Satellites, Debris, Meteors, Belts */}
+          {/* Scene Layer Toggles: Orbits, Green Belt, Labels, Satellites, Debris, Meteors, Belts */}
           <div className="flex shrink-0 items-center gap-1">
-            {LAYER_TOGGLES.map(({ id, label, Icon }) => {
+            {LAYER_TOGGLES.map(({ id, label, Icon, isHz }) => {
               const active = layers[id];
               return (
                 <button
@@ -996,14 +1409,25 @@ function SpaceOrbitalPage() {
                   type="button"
                   onClick={() => handleToggleLayer(id)}
                   aria-pressed={active}
-                  style={active ? ACTIVE_PILL : undefined}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                  style={active ? (isHz ? ACTIVE_HZ_PILL : ACTIVE_PILL) : undefined}
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
                     active
-                      ? "text-sky-100"
+                      ? isHz
+                        ? "text-emerald-100"
+                        : "text-sky-100"
                       : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
                   }`}
                 >
-                  <Icon size={12} className={active ? "text-sky-300" : "text-slate-400"} />
+                  <Icon
+                    size={12}
+                    className={
+                      active
+                        ? isHz
+                          ? "text-emerald-300"
+                          : "text-sky-300"
+                        : "text-slate-400"
+                    }
+                  />
                   <span>{label}</span>
                 </button>
               );
@@ -1093,6 +1517,55 @@ function SpaceOrbitalPage() {
                 );
               })}
             </div>
+
+            <button
+              ref={dateTriggerRef}
+              type="button"
+              onClick={() => setDateScrubberOpen((v) => !v)}
+              aria-expanded={dateScrubberOpen}
+              title="Open Historical Ephemeris Date Scrubber (1950–2100)"
+              style={
+                simDate
+                  ? ACTIVE_AMBER_PILL
+                  : dateScrubberOpen
+                    ? ACTIVE_PILL
+                    : undefined
+              }
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                simDate
+                  ? "text-amber-100"
+                  : dateScrubberOpen
+                    ? "text-sky-100"
+                    : "border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-sky-400/35 hover:bg-sky-500/15 hover:text-sky-100"
+              }`}
+            >
+              <Calendar
+                size={12}
+                className={simDate ? "text-amber-300" : "text-sky-300"}
+              />
+              <span>{formatDatePillLabel(simDate, !simDate)}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-pressed={!isMuted}
+              aria-label={isMuted ? "Enable space ambient sound" : "Mute space ambient sound"}
+              title={isMuted ? "Enable NASA-style deep-space ambient audio" : "Mute ambient audio"}
+              style={!isMuted ? ACTIVE_PILL : undefined}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                !isMuted
+                  ? "text-sky-100"
+                  : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
+              }`}
+            >
+              {isMuted ? (
+                <VolumeX size={12} className="text-slate-400" />
+              ) : (
+                <Volume2 size={12} className="text-sky-300" />
+              )}
+              <span>Sound</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1140,8 +1613,11 @@ function SpaceOrbitalPage() {
               }
               focusBodyName={focusBodyName}
               isInOrbit={!flightState.inFlight && parkedTargetId === selectedObj.id}
+              isReplaying={Boolean(replayState?.active && replayState.id === selectedObj.id)}
               onFlyTo={(id) => handleFlyTo(id, { inspect: true })}
+              onReplayMission={handleStartMissionReplay}
               onSelectMoonOrParent={(id) => handleFlyTo(id, { inspect: true })}
+              onNavigateRoute={(path) => navigate(path)}
               onClose={() => setSelectedId(null)}
               onCollapse={() => setPanelCollapsed(true)}
             />
@@ -1159,7 +1635,7 @@ function SpaceOrbitalPage() {
                       <button
                         type="button"
                         onClick={handleBackNavigation}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-sky-100 transition-colors hover:border-sky-400/40 hover:bg-sky-500/15"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-sky-100 transition-all duration-150 ease-out hover:border-sky-400/65 hover:bg-sky-500/20 hover:text-white hover:shadow-[0_0_12px_rgba(56,189,248,0.28)] active:scale-[0.97]"
                       >
                         <ArrowLeft size={11} />
                         <span>{backButtonLabel}</span>
@@ -1373,7 +1849,7 @@ function SpaceOrbitalPage() {
                             type="button"
                             onClick={() => handleFlyTo(obj.id)}
                             title={`Fly to ${obj.name}`}
-                            className="shrink-0 rounded-lg border border-white/10 bg-white/[0.05] px-2 py-1 font-mono text-[9px] font-semibold tracking-wider text-sky-200 transition-colors hover:border-sky-400/40 hover:bg-sky-500/20"
+                            className="shrink-0 cursor-pointer rounded-lg border border-white/10 bg-white/[0.05] px-2.5 py-1 font-mono text-[9px] font-semibold tracking-wider text-sky-200 transition-all duration-150 ease-out hover:scale-[1.04] hover:border-sky-400/70 hover:bg-sky-500/25 hover:text-white hover:shadow-[0_0_12px_rgba(56,189,248,0.35)] active:scale-[0.97]"
                           >
                             FLY
                           </button>

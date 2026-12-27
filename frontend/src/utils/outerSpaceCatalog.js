@@ -8,19 +8,12 @@
 
 export const OUTER_SPACE_TEXTURE_URLS = {
   milky_way: "/textures/space/milky_way.jpg",
-  orion_nebula: "/textures/outerspace/orion_nebula.jpg",
-  pillars_of_creation: "/textures/outerspace/pillars_of_creation.jpg",
-  carina_nebula: "/textures/outerspace/carina_nebula.jpg",
-  crab_nebula: "/textures/outerspace/crab_nebula.jpg",
-  helix_nebula: "/textures/outerspace/helix_nebula.jpg",
-  andromeda: "/textures/outerspace/andromeda.jpg",
-  sombrero_galaxy: "/textures/outerspace/sombrero_galaxy.jpg",
-  whirlpool_galaxy: "/textures/outerspace/whirlpool_galaxy.jpg",
-  centaurus_a: "/textures/outerspace/centaurus_a.jpg",
 };
 
 export const OUTER_CATEGORY_FILTERS = [
   { id: "all", label: "ALL" },
+  { id: "multi-planet", label: "MULTI-PLANET" },
+  { id: "habitable-zone", label: "HABITABLE ZONE" },
   { id: "stars", label: "STARS" },
   { id: "exoplanets", label: "EXOPLANETS" },
   { id: "nebulae", label: "NEBULAE" },
@@ -77,8 +70,7 @@ export const OUTER_SPACE_OBJECTS = [
     name: "Andromeda (M31)",
     designation: "MESSIER 31 · NGC 224",
     category: "galaxies",
-    kind: "galaxy-plane",
-    textureKey: "andromeda",
+    kind: "galaxy",
     type: "Grand Spiral Galaxy (SA(s)b)",
     parentId: null,
     scenePos: [1550, 260, -1100],
@@ -109,8 +101,7 @@ export const OUTER_SPACE_OBJECTS = [
     name: "Centaurus A",
     designation: "NGC 5128 · CALDWELL 77",
     category: "galaxies",
-    kind: "galaxy-plane",
-    textureKey: "centaurus_a",
+    kind: "galaxy",
     type: "Active Radio Lenticular Galaxy",
     parentId: null,
     scenePos: [-1750, -340, 1280],
@@ -141,8 +132,7 @@ export const OUTER_SPACE_OBJECTS = [
     name: "Whirlpool Galaxy (M51)",
     designation: "MESSIER 51 · NGC 5194",
     category: "galaxies",
-    kind: "galaxy-plane",
-    textureKey: "whirlpool_galaxy",
+    kind: "galaxy",
     type: "Grand-Design Spiral Galaxy",
     parentId: null,
     scenePos: [1280, 620, 1780],
@@ -173,8 +163,7 @@ export const OUTER_SPACE_OBJECTS = [
     name: "Sombrero Galaxy (M104)",
     designation: "MESSIER 104 · NGC 4594",
     category: "galaxies",
-    kind: "galaxy-plane",
-    textureKey: "sombrero_galaxy",
+    kind: "galaxy",
     type: "Edge-On Unbarred Spiral / Lenticular",
     parentId: null,
     scenePos: [-1450, -220, -1820],
@@ -212,9 +201,11 @@ export const OUTER_SPACE_OBJECTS = [
     parentId: "milky-way",
     scenePos: [0, 0, 0],
     sceneRadius: 11.5,
+    iscoRatio: 1.85,
+    peakTempK: 9200,
     diskScale: 3.9,
     hasJet: false,
-    viewDistance: 46,
+    viewDistance: 55.2,
     distanceLy: 26670,
     distanceLabel: "26.67 kly",
     raDec: "17h 45m 40s · −29° 00′ 28″",
@@ -244,10 +235,12 @@ export const OUTER_SPACE_OBJECTS = [
     parentId: null,
     scenePos: [-2650, 480, -450],
     sceneRadius: 24,
+    iscoRatio: 1.8,
+    peakTempK: 7600,
     diskScale: 4.3,
     hasJet: true,
     jetLength: 210,
-    viewDistance: 105,
+    viewDistance: 115.2,
     distanceLy: 53500000,
     distanceLabel: "53.5 Mly",
     raDec: "12h 30m 49s · +12° 23′ 28″",
@@ -277,10 +270,12 @@ export const OUTER_SPACE_OBJECTS = [
     parentId: null,
     scenePos: [2850, -520, -2250],
     sceneRadius: 34,
+    iscoRatio: 2.1,
+    peakTempK: 11500,
     diskScale: 4.8,
     hasJet: true,
     jetLength: 290,
-    viewDistance: 145,
+    viewDistance: 163.2,
     distanceLy: 10400000000,
     distanceLabel: "10.4 Gly (light-travel)",
     raDec: "12h 28m 25s · +31° 28′ 38″",
@@ -310,10 +305,12 @@ export const OUTER_SPACE_OBJECTS = [
     parentId: "milky-way",
     scenePos: [310, 20, -175],
     sceneRadius: 5.5,
+    iscoRatio: 1.75,
+    peakTempK: 13800,
     diskScale: 3.6,
     hasJet: false,
     hasCompanionStream: true,
-    viewDistance: 24,
+    viewDistance: 26.4,
     distanceLy: 7200,
     distanceLabel: "7.20 kly",
     raDec: "19h 58m 22s · +35° 12′ 06″",
@@ -529,6 +526,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 5778,
+    luminositySolar: 1.0,
     type: "G2V Main-Sequence Star (Home Marker)",
     parentId: "milky-way",
     scenePos: [265, 6, 155],
@@ -560,6 +558,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 3042,
+    luminositySolar: 0.0017,
     type: "M5.5Ve Red Dwarf Flare Star",
     parentId: "milky-way",
     scenePos: [295, -4, 185],
@@ -590,7 +589,7 @@ export const OUTER_SPACE_OBJECTS = [
     designation: "PROXIMA CEN b · NEAREST EXOPLANET",
     category: "exoplanets",
     kind: "exoplanet",
-    planetStyle: "terrestrial-warm",
+    planetStyle: "proxima-b",
     type: "Habitable-Zone Super-Earth",
     parentId: "proxima-centauri",
     orbitRadius: 11.5,
@@ -624,6 +623,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 2566,
+    luminositySolar: 0.00055,
     type: "M8V Ultra-Cool Red Dwarf",
     parentId: "milky-way",
     scenePos: [335, 14, 125],
@@ -717,7 +717,7 @@ export const OUTER_SPACE_OBJECTS = [
     {
       id: "trappist-1f",
       name: "TRAPPIST-1f",
-      planetStyle: "ice-ocean",
+      planetStyle: "trappist-1f",
       orbitRadius: 19.4,
       orbitPeriodSec: 58,
       orbitPhase: 4.7,
@@ -733,7 +733,7 @@ export const OUTER_SPACE_OBJECTS = [
     {
       id: "trappist-1g",
       name: "TRAPPIST-1g",
-      planetStyle: "ice-ocean",
+      planetStyle: "trappist-1g",
       orbitRadius: 23.2,
       orbitPeriodSec: 72,
       orbitPhase: 5.5,
@@ -790,6 +790,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 9940,
+    luminositySolar: 25.4,
     type: "A1V Blue-White Binary Primary",
     parentId: "milky-way",
     scenePos: [230, -14, 195],
@@ -821,6 +822,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 25200,
+    luminositySolar: 0.056,
     type: "DA2 Dense White Dwarf Companion",
     parentId: "sirius",
     orbitRadius: 18.5,
@@ -854,6 +856,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 9602,
+    luminositySolar: 40.1,
     type: "A0Va Rapidly Rotating Blue-White Star",
     parentId: "milky-way",
     scenePos: [250, 26, 115],
@@ -885,6 +888,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 3600,
+    luminositySolar: 126000,
     type: "M1-M2Ia-ab Red Supergiant",
     parentId: "milky-way",
     scenePos: [195, -18, 250],
@@ -916,6 +920,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 12100,
+    luminositySolar: 120000,
     type: "B8Ia Blue Supergiant",
     parentId: "milky-way",
     scenePos: [165, -26, 210],
@@ -947,6 +952,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 3755,
+    luminositySolar: 0.055,
     type: "M1V Red Dwarf Host Star",
     parentId: "milky-way",
     scenePos: [365, 32, 195],
@@ -977,7 +983,7 @@ export const OUTER_SPACE_OBJECTS = [
     designation: "KOI-571.05 · HABITABLE-ZONE EARTH COUSIN",
     category: "exoplanets",
     kind: "exoplanet",
-    planetStyle: "terrestrial-warm",
+    planetStyle: "kepler-186f",
     type: "Earth-Sized Habitable-Zone Exoplanet",
     parentId: "kepler-186",
     orbitRadius: 14.0,
@@ -1011,6 +1017,7 @@ export const OUTER_SPACE_OBJECTS = [
     category: "stars",
     kind: "star",
     starTempK: 5052,
+    luminositySolar: 0.33,
     type: "K2V Orange Dwarf Star",
     parentId: "milky-way",
     scenePos: [315, -22, 90],
@@ -1088,4 +1095,24 @@ export function formatCosmicSpeed(lyPerSec) {
   if (lyPerSec >= 1e6) return `${(lyPerSec / 1e6).toFixed(2)} Mly/s`;
   if (lyPerSec >= 1e3) return `${(lyPerSec / 1e3).toFixed(1)} kly/s`;
   return `${lyPerSec.toFixed(1)} ly/s`;
+}
+
+export function formatEarthTimePerLocalHour(factor) {
+  if (!Number.isFinite(factor) || factor <= 1.0005) return "1.00 hrs";
+  if (factor < 24) return `${factor.toFixed(2)} hrs`;
+  const days = factor / 24;
+  if (days < 365.25) return `${days.toFixed(1)} days`;
+  const yrs = days / 365.25;
+  if (yrs < 100) return `${yrs.toFixed(2)} yrs`;
+  if (yrs < 1000) return `${yrs.toFixed(1)} yrs`;
+  if (yrs < 1e6) return `${(yrs / 1e3).toFixed(1)} kyr`;
+  return `${(yrs / 1e6).toFixed(1)} Myr`;
+}
+
+export function formatSchwarzschildRatio(rOverRs) {
+  if (!Number.isFinite(rOverRs)) return "—";
+  if (rOverRs < 1.01) return rOverRs.toFixed(4);
+  if (rOverRs < 10) return rOverRs.toFixed(2);
+  if (rOverRs < 100) return rOverRs.toFixed(1);
+  return Math.round(rOverRs).toLocaleString();
 }
