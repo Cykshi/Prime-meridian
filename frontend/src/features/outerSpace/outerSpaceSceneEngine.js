@@ -23,6 +23,7 @@ import {
   createVolumetricNebulaObject,
   createVolumetricPuffTexture,
 } from "./outerSpaceShaders.js";
+import { createSolMiniSystem } from "./solMiniSystem.js";
 
 export const OUTER_SPACE_ENGINE_REV = Date.now();
 
@@ -267,6 +268,8 @@ export function createOuterSpaceEngine(container, callbacks) {
   let mountedDynamicHostId = null;
   const dynamicSystemGroup = new THREE.Group();
   layerGroups.stars.add(dynamicSystemGroup);
+  const solMiniSystem = createSolMiniSystem(circularStarTex);
+  layerGroups.stars.add(solMiniSystem.group);
   let dynamicHzRing = null;
   let dynamicHzOuterRadius = 0;
   const dynamicEntryIds = [];
@@ -615,15 +618,25 @@ export function createOuterSpaceEngine(container, callbacks) {
       labelsGroup.visible = userLayerPrefs.labels;
 
       if (nasaStarfieldPoints) nasaStarfieldPoints.visible = false;
+      const isSolMini = isolatedStarSystemHostId === "solar-system";
+      const solEntry = objectRegistry.get("solar-system");
+      if (isSolMini && solEntry) {
+        solMiniSystem.group.position.copy(solEntry.worldPos);
+      }
+      solMiniSystem.setVisible(isSolMini);
+      solMiniSystem.setGreenBeltVisible(isSolMini && userLayerPrefs.habitableZone);
+      solMiniSystem.setLabelsVisible(isSolMini && userLayerPrefs.labels);
+
       for (const [starId, grp] of staticStarGroups.entries()) {
-        grp.visible = starId === isolatedStarSystemHostId;
+        // Hide macro Sol star sprite when the 6-layer Sol mini-orrery is active (prevents central glare overlap)
+        grp.visible = !isSolMini && starId === isolatedStarSystemHostId;
       }
       for (const [hid, ring] of flagshipHzRingByHostId.entries()) {
         ring.visible = userLayerPrefs.habitableZone && hid === isolatedStarSystemHostId;
       }
-      dynamicSystemGroup.visible = true;
+      dynamicSystemGroup.visible = !isSolMini;
       if (dynamicHzRing) {
-        dynamicHzRing.visible = userLayerPrefs.habitableZone;
+        dynamicHzRing.visible = !isSolMini && userLayerPrefs.habitableZone;
       }
     } else {
       // Restore full macro Outer Space universe cleanly
@@ -635,6 +648,8 @@ export function createOuterSpaceEngine(container, callbacks) {
       labelsGroup.visible = userLayerPrefs.labels;
 
       if (nasaStarfieldPoints) nasaStarfieldPoints.visible = true;
+      solMiniSystem.setVisible(false);
+      solMiniSystem.setLabelsVisible(false);
       for (const grp of staticStarGroups.values()) {
         grp.visible = true;
       }
@@ -920,7 +935,13 @@ export function createOuterSpaceEngine(container, callbacks) {
     // Front / sunlit 3/4 ideal framing angle
     let arriveYaw = 0.46;
     let arrivePitch = dest.obj.kind === "milky-way" ? 0.58 : 0.24;
-    if (dest.obj.orbitRadius && dest.parentPos) {
+    let arriveDist = dest.obj.viewDistance || dest.obj.sceneRadius * 4.0;
+    if (dest.obj.id === "solar-system") {
+      // Elevated ~34 deg overview framing the entire 120 AU Heliosphere bubble cleanly beside the right drawer
+      arriveYaw = 0.52;
+      arrivePitch = 0.59;
+      arriveDist = Math.max(242, solMiniSystem.outerRadius * 2.22);
+    } else if (dest.obj.orbitRadius && dest.parentPos) {
       // Sunlit 3/4 side facing host star!
       const toHost = dest.parentPos.clone().sub(dest.worldPos).normalize();
       arriveYaw = Math.atan2(toHost.x, toHost.z) + 0.56;
@@ -931,7 +952,6 @@ export function createOuterSpaceEngine(container, callbacks) {
       arrivePitch = 0.175;
     }
 
-    const arriveDist = dest.obj.viewDistance || dest.obj.sceneRadius * 4.0;
     const sceneDist = dest.worldPos.distanceTo(startCamPos);
     const midPoint = startCamPos.clone().lerp(dest.worldPos, 0.45);
     midPoint.y += Math.min(340, Math.max(8, sceneDist * 0.14));
@@ -972,6 +992,9 @@ export function createOuterSpaceEngine(container, callbacks) {
   }
 
   function computeSystemOverviewDistance(hostId) {
+    if (hostId === "solar-system") {
+      return Math.max(242, solMiniSystem.outerRadius * 2.22);
+    }
     const hostEntry = objectRegistry.get(hostId);
     const hostRadius = hostEntry?.obj?.sceneRadius || 4.0;
     let maxExtent = hostRadius * 4.2;
@@ -1349,6 +1372,7 @@ export function createOuterSpaceEngine(container, callbacks) {
   let rafId = null;
   let lastFrameMs = performance.now();
   let elapsedSec = 0;
+  let currentSolShift = 0;
   const tmpCamLocal = new THREE.Vector3();
 
   const loop = (nowMs) => {
@@ -1626,8 +1650,25 @@ export function createOuterSpaceEngine(container, callbacks) {
       const ox = Math.sin(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
       const oy = Math.sin(orbitState.pitch) * orbitState.distance;
       const oz = Math.cos(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
-      camera.position.set(lookAtPoint.x + ox, lookAtPoint.y + oy, lookAtPoint.z + oz);
-      camera.lookAt(lookAtPoint);
+      // Smoothly offset Sol orrery slightly left-of-center so the full Heliosphere sits cleanly beside the right inspector
+      const targetSolShift =
+        isolatedStarSystemHostId === "solar-system" && currentFocusId === "solar-system"
+          ? THREE.MathUtils.clamp(orbitState.distance * 0.095, 0, 26)
+          : 0;
+      currentSolShift += (targetSolShift - currentSolShift) * Math.min(1, dtSec * 4.5);
+      const rShiftX = Math.cos(orbitState.yaw) * currentSolShift;
+      const rShiftZ = -Math.sin(orbitState.yaw) * currentSolShift;
+      camera.position.set(
+        lookAtPoint.x + ox + rShiftX,
+        lookAtPoint.y + oy,
+        lookAtPoint.z + oz + rShiftZ
+      );
+      camera.lookAt(lookAtPoint.x + rShiftX, lookAtPoint.y, lookAtPoint.z + rShiftZ);
+    }
+
+    // Update 6-layer Sol mini Solar System orrery (gravitationally bound — synced to 1x/2x/4x speed selector)
+    if (isolatedStarSystemHostId === "solar-system") {
+      solMiniSystem.update(dtSec, elapsedSec, throttleMultiplier, camera);
     }
 
     streakMat.opacity = streakStrength * 0.42;
@@ -1760,9 +1801,12 @@ export function createOuterSpaceEngine(container, callbacks) {
             continue;
           }
           if (isolatedStarSystemHostId !== null) {
-            const belongs =
-              entry.obj.id === isolatedStarSystemHostId ||
-              entry.obj.parentId === isolatedStarSystemHostId;
+            // Hide the active focused host star's top 3D label (especially SOLAR SYSTEM) so it never peeks behind top pills
+            if (entry.obj.id === isolatedStarSystemHostId) {
+              le.sprite.visible = false;
+              continue;
+            }
+            const belongs = entry.obj.parentId === isolatedStarSystemHostId;
             if (!belongs) {
               le.sprite.visible = false;
               continue;
@@ -1835,6 +1879,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     dispose() {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       clearDynamicStarSystem();
+      solMiniSystem.dispose();
       if (nasaStarfieldPoints) {
         nasaStarfieldPoints.geometry.dispose();
         nasaStarfieldPoints.material.dispose();
