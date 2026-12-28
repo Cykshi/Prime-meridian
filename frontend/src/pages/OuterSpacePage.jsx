@@ -46,8 +46,9 @@ import { createSpaceAudioEngine } from "../features/space/spaceAudioEngine";
 import OuterSpaceInspector from "../components/space/OuterSpaceInspector";
 import OverviewBackPill from "../components/space/OverviewBackPill";
 import CosmicTimeMachine from "../components/space/CosmicTimeMachine";
+import CosmicStatusCard from "../components/space/CosmicStatusCard";
 import {
-  COSMIC_PLAYBACK_SPEEDS,
+  COSMIC_PLAYBACK_YEARS_PER_SEC,
   MAX_COSMIC_DELTA_YEARS,
   computeCosmicState,
   formatCompactEpochPill,
@@ -184,12 +185,12 @@ function OuterSpacePage() {
   const [speedId, setSpeedId] = useState("1x");
   const [isPaused, setIsPaused] = useState(false);
 
-  // Exact LCDM Cosmic Time Machine state (collapsed by default on Today so galaxy opens uncluttered)
+  // Exact LCDM Cosmic Time Machine state (mutable ref drives 60fps Three.js; React UI throttled to ~9Hz)
   const [cosmicDeltaYears, setCosmicDeltaYears] = useState(0);
   const [cosmicOutcome, setCosmicOutcome] = useState("merger");
   const [cosmicPlaying, setCosmicPlaying] = useState(false);
-  const [cosmicSpeedId, setCosmicSpeedId] = useState("100m");
   const [epochPanelOpen, setEpochPanelOpen] = useState(false);
+  const [statusCardOpen, setStatusCardOpen] = useState(true);
   const cosmicJumpRafRef = useRef(null);
   const cosmicDeltaRef = useRef(0);
   const cosmicState = useMemo(
@@ -343,7 +344,7 @@ function OuterSpacePage() {
   // Cleanup any active ease-in-out preset jump on unmount
   useEffect(() => () => cancelCosmicJump(), [cancelCosmicJump]);
 
-  // Smooth ~0.95s easeInOutCubic preset jump on deltaYears (never instantaneous snap)
+  // Smooth ~0.95s easeInOutCubic preset jump: 60fps direct Three.js ref update + ~9Hz throttled React UI sync
   const handleCosmicJumpToYears = useCallback(
     (targetYears) => {
       cancelCosmicJump();
@@ -351,16 +352,24 @@ function OuterSpacePage() {
       const startYears = cosmicDeltaRef.current;
       const clampedTarget = Math.max(0, Math.min(MAX_COSMIC_DELTA_YEARS, targetYears));
       if (Math.abs(clampedTarget - startYears) < 1) {
+        cosmicDeltaRef.current = clampedTarget;
+        engineRef.current?.setCosmicDeltaYears(clampedTarget);
         setCosmicDeltaYears(clampedTarget);
         return;
       }
       const durationMs = 950;
       const startMs = performance.now();
+      let lastUiSyncMs = startMs;
       const step = (nowMs) => {
         const t = Math.min(1, (nowMs - startMs) / durationMs);
         const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-        const val = startYears + (clampedTarget - startYears) * ease;
-        setCosmicDeltaYears(t >= 1 ? clampedTarget : val);
+        const val = t >= 1 ? clampedTarget : startYears + (clampedTarget - startYears) * ease;
+        cosmicDeltaRef.current = val;
+        engineRef.current?.setCosmicDeltaYears(val);
+        if (t >= 1 || nowMs - lastUiSyncMs >= 110) {
+          lastUiSyncMs = nowMs;
+          setCosmicDeltaYears(val);
+        }
         if (t < 1) {
           cosmicJumpRafRef.current = window.requestAnimationFrame(step);
         } else {
@@ -376,7 +385,10 @@ function OuterSpacePage() {
     (years) => {
       cancelCosmicJump();
       setCosmicPlaying(false);
-      setCosmicDeltaYears(Math.max(0, Math.min(MAX_COSMIC_DELTA_YEARS, years)));
+      const clamped = Math.max(0, Math.min(MAX_COSMIC_DELTA_YEARS, years));
+      cosmicDeltaRef.current = clamped;
+      engineRef.current?.setCosmicDeltaYears(clamped);
+      setCosmicDeltaYears(clamped);
     },
     [cancelCosmicJump]
   );
@@ -391,26 +403,41 @@ function OuterSpacePage() {
       const next = !prev;
       if (next) {
         if (cosmicDeltaRef.current >= MAX_COSMIC_DELTA_YEARS - 1e4) {
+          cosmicDeltaRef.current = 0;
+          engineRef.current?.setCosmicDeltaYears(0);
           setCosmicDeltaYears(0);
         }
-        // Auto-frame the curated Local Group & Extragalactic Overview so Andromeda's approach arc and all galaxies are unmistakably clear
         engineRef.current?.flyToLocalGroupOverview();
         setParkedTargetId("milky-way");
         setSelectedId(null);
+      } else {
+        // Immediate UI sync on Pause so displayed epoch matches exact paused frame
+        setCosmicDeltaYears(cosmicDeltaRef.current);
       }
       return next;
     });
   }, [cancelCosmicJump]);
 
-  // Strictly LINEAR physical playback (constant physical years per real second, ZERO log-slider acceleration!)
+  // Locked 250M yrs/s linear playback (0 -> +10B yrs in 40s):
+  // Drives Three.js at 60fps via mutable ref; throttles React UI state updates to ~9Hz (110ms) or phase change!
   useEffect(() => {
     if (!cosmicPlaying) return undefined;
-    const speedSpec =
-      COSMIC_PLAYBACK_SPEEDS.find((s) => s.id === cosmicSpeedId) ||
-      COSMIC_PLAYBACK_SPEEDS[2];
-    const yearsPerSec = speedSpec.yearsPerSec;
+    const getPhaseBucket = (yrs) => {
+      if (yrs < 1e4) return 0;
+      const g = yrs / 1e9;
+      if (g < 1.8) return 1;
+      if (g < 2.8) return 2;
+      if (g < 4.2) return 3;
+      if (g < 5.2) return 4;
+      if (g < 7.0) return 5;
+      if (g < 8.2) return 6;
+      return 7;
+    };
+
     let rafId = null;
     let lastMs = performance.now();
+    let lastUiSyncMs = lastMs;
+    let lastBucket = getPhaseBucket(cosmicDeltaRef.current);
 
     const tick = (nowMs) => {
       if (document.hidden) {
@@ -422,11 +449,20 @@ function OuterSpacePage() {
       lastMs = nowMs;
       const nextYears = Math.min(
         MAX_COSMIC_DELTA_YEARS,
-        cosmicDeltaRef.current + yearsPerSec * dt
+        cosmicDeltaRef.current + COSMIC_PLAYBACK_YEARS_PER_SEC * dt
       );
       cosmicDeltaRef.current = nextYears;
-      setCosmicDeltaYears(nextYears);
-      if (nextYears >= MAX_COSMIC_DELTA_YEARS) {
+      engineRef.current?.setCosmicDeltaYears(nextYears);
+
+      const hitEnd = nextYears >= MAX_COSMIC_DELTA_YEARS;
+      const nextBucket = getPhaseBucket(nextYears);
+      if (hitEnd || nextBucket !== lastBucket || nowMs - lastUiSyncMs >= 110) {
+        lastUiSyncMs = nowMs;
+        lastBucket = nextBucket;
+        setCosmicDeltaYears(nextYears);
+      }
+
+      if (hitEnd) {
         setCosmicPlaying(false);
         return;
       }
@@ -437,7 +473,7 @@ function OuterSpacePage() {
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [cosmicPlaying, cosmicSpeedId]);
+  }, [cosmicPlaying]);
 
   // Close top search dropdown on outside click or Escape
   useEffect(() => {
@@ -1089,11 +1125,24 @@ function OuterSpacePage() {
         onSelectOutcome={setCosmicOutcome}
         isPlaying={cosmicPlaying}
         onTogglePlay={handleCosmicTogglePlay}
-        playbackSpeedId={cosmicSpeedId}
-        onSelectPlaybackSpeed={setCosmicSpeedId}
         onJumpToYears={handleCosmicJumpToYears}
         onScrubYears={handleCosmicScrubYears}
         onReset={handleCosmicReset}
+      />
+
+      {/* Compact Bottom-Right Live Status Card ("What's Happening") */}
+      <CosmicStatusCard
+        cosmicState={cosmicState}
+        isOpen={statusCardOpen}
+        onToggleOpen={setStatusCardOpen}
+        rightDrawerOpen={!panelCollapsed}
+        hidden={
+          Boolean(bhTelemetry?.active) ||
+          flightState.inFlight ||
+          parkedTargetId === "solar-system" ||
+          activeFocusedObj?.kind === "star" ||
+          activeFocusedObj?.kind === "exoplanet"
+        }
       />
 
       {/* Unified Bottom HUD Dock: Layer Toggles (incl. Green Belt) + Camera/Zoom/Speed/Time Controls */}

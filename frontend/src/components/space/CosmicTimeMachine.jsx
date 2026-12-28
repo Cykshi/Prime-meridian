@@ -2,7 +2,6 @@ import { useState } from "react";
 import { ArrowRight, Clock, Minus, Pause, Play, RotateCcw } from "lucide-react";
 import {
   COSMIC_OUTCOMES,
-  COSMIC_PLAYBACK_SPEEDS,
   COSMIC_SLIDER_TICKS,
   COSMIC_TIME_PRESETS,
   epochToSlider,
@@ -27,7 +26,7 @@ const ACTIVE_VIOLET_PILL = {
 
 /**
  * Compact, clutter-free Cosmic Time Machine (collapsed by default).
- * 7-row obsidian-glass panel with unified sans + tabular-nums typography and zero clipping.
+ * Playback is locked at 250M yrs/s (0 -> +10B yrs in 40s) with zero speed-selector clutter.
  */
 function CosmicTimeMachine({
   isOpen,
@@ -38,8 +37,6 @@ function CosmicTimeMachine({
   onSelectOutcome,
   isPlaying,
   onTogglePlay,
-  playbackSpeedId,
-  onSelectPlaybackSpeed,
   onJumpToYears,
   onScrubYears,
   onReset,
@@ -48,9 +45,6 @@ function CosmicTimeMachine({
 
   const sliderVal = epochToSlider(deltaYears);
   const sliderPct = sliderVal * 100;
-  const activeSpeed =
-    COSMIC_PLAYBACK_SPEEDS.find((s) => s.id === playbackSpeedId) ||
-    COSMIC_PLAYBACK_SPEEDS[2];
 
   if (!isOpen) {
     return (
@@ -249,32 +243,7 @@ function CosmicTimeMachine({
           </div>
         </div>
 
-        {/* Row 6: 4-Pill Segmented Playback Speed Bar (Zero Inline Caption) */}
-        <div className="border-t border-white/[0.08] py-2">
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-white/[0.04] p-0.5">
-            {COSMIC_PLAYBACK_SPEEDS.map((sp) => {
-              const active = sp.id === activeSpeed.id;
-              return (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => onSelectPlaybackSpeed(sp.id)}
-                  style={active ? ACTIVE_VIOLET_PILL : undefined}
-                  title={sp.caption}
-                  className={`cursor-pointer rounded-md border py-1 text-[10.5px] font-medium tabular-nums transition-colors ${
-                    active
-                      ? "text-violet-100"
-                      : "border-transparent text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {sp.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Row 7: Compact 1-Row Live Telemetry Strip + Collapsible Math Chip */}
+        {/* Row 6: Compact 1-Row Live Telemetry Strip + Collapsible Math Chip */}
         <div className="border-t border-white/[0.08] pt-2">
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10.5px] tabular-nums">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-300">

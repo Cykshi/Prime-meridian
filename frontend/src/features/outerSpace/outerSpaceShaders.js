@@ -1173,8 +1173,8 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
 
   if (obj.id === "sombrero-galaxy") {
     // === SOMBRERO GALAXY (M104): 3D Oblate Hernquist Spheroid Bulge + 3D Equatorial Dark Dust Ring ===
-    const bulgeCount = 19000;
-    const diskRimCount = 3200;
+    const bulgeCount = 12000;
+    const diskRimCount = 2200;
     const totalStars = bulgeCount + diskRimCount;
     const sPos = new Float32Array(totalStars * 3);
     const sCol = new Float32Array(totalStars * 3);
@@ -1218,8 +1218,8 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
 
     group.add(createStarCloudPoints(sPos, sCol, sSize, circularStarTex, 0.78));
 
-    // Dense 3D equatorial dark dust ring (NormalBlending charcoal/umber extinction)
-    const dustCount = 4000;
+    // Dense 3D equatorial dark dust ring (NormalBlending charcoal/umber extinction, low overdraw)
+    const dustCount = 1800;
     const dPos = new Float32Array(dustCount * 3);
     const dCol = new Float32Array(dustCount * 3);
     const dSize = new Float32Array(dustCount);
@@ -1263,7 +1263,7 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
     group.add(coreGlow);
   } else if (obj.id === "centaurus-a") {
     // === CENTAURUS A (NGC 5128): 3D Hernquist Elliptical Halo + Warped 3D Equatorial Dark Dust Band + Dual Jets ===
-    const starCount = 21000;
+    const starCount = 13000;
     const sPos = new Float32Array(starCount * 3);
     const sCol = new Float32Array(starCount * 3);
     const sSize = new Float32Array(starCount);
@@ -1288,7 +1288,7 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
     group.add(createStarCloudPoints(sPos, sCol, sSize, circularStarTex, 0.76));
 
     // S-warped 3D interstellar dust lane bisecting the elliptical galaxy
-    const dustCount = 3600;
+    const dustCount = 1600;
     const dPos = new Float32Array(dustCount * 3);
     const dCol = new Float32Array(dustCount * 3);
     const dSize = new Float32Array(dustCount);
@@ -1340,9 +1340,9 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
     group.add(coreGlow);
   } else if (obj.id === "whirlpool-galaxy") {
     // === WHIRLPOOL GALAXY (M51): Grand-Design 2-Arm Logarithmic Spiral + NGC 5195 + 3D Tidal Bridge ===
-    const mainCount = 24000;
-    const compCount = 4600;
-    const bridgeCount = 2200;
+    const mainCount = 14000;
+    const compCount = 2600;
+    const bridgeCount = 1200;
     const totalStars = mainCount + compCount + bridgeCount;
     const sPos = new Float32Array(totalStars * 3);
     const sCol = new Float32Array(totalStars * 3);
@@ -1445,7 +1445,7 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
     group.add(createStarCloudPoints(sPos, sCol, sSize, circularStarTex, 0.8));
 
     // Inner concave edge 3D dark spiral dust lanes
-    const dustCount = 2400;
+    const dustCount = 1200;
     const dPos = new Float32Array(dustCount * 3);
     const dCol = new Float32Array(dustCount * 3);
     const dSize = new Float32Array(dustCount);
@@ -1504,9 +1504,20 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
     compCore.scale.set(R * 0.26, R * 0.26, 1);
     group.add(compCore);
   } else {
-    // === MILKY WAY (SBbc Barred Spiral) & ANDROMEDA M31 (SA(s)b Grand Spiral) ===
+    // === MILKY WAY, ANDROMEDA M31, TRIANGULUM M33, LMC & SMC (proportional star/puff budgets -> low GPU overdraw) ===
     const isMilkyWay = obj.id === "milky-way";
-    const starCount = isMilkyWay ? 38000 : 30000;
+    const isLmc = obj.id === "lmc";
+    const isSmc = obj.id === "smc";
+    const isM33 = obj.id === "triangulum";
+    const starCount = isMilkyWay
+      ? 26000
+      : isSmc
+        ? 4200
+        : isLmc
+          ? 6500
+          : isM33
+            ? 9500
+            : 18000;
     const armCount = isMilkyWay ? 4 : 2;
     const pitchB = isMilkyWay ? 0.28 : 0.22;
     const Rd = R * 0.34;
@@ -1591,7 +1602,15 @@ export function createVolumetricGalaxyObject(obj, circularStarTex, puffTex) {
     group.add(createStarCloudPoints(sPos, sCol, sSize, circularStarTex, isMilkyWay ? 0.68 : 0.8));
 
     // True 3D dark interstellar dust lanes strictly lining the INNER concave edge of spiral arms
-    const dustCount = isMilkyWay ? 2600 : 2800;
+    const dustCount = isMilkyWay
+      ? 1500
+      : isSmc
+        ? 420
+        : isLmc
+          ? 650
+          : isM33
+            ? 800
+            : 1500;
     const dPos = new Float32Array(dustCount * 3);
     const dCol = new Float32Array(dustCount * 3);
     const dSize = new Float32Array(dustCount);

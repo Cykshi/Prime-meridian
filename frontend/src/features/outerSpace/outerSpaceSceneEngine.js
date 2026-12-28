@@ -14,6 +14,7 @@ import {
   EXTERNAL_GALAXY_IDS,
   LOCAL_GROUP_BARYCENTER_SCENE,
   computeCosmicState,
+  evalGalaxySceneInto,
   getGalaxyStateAtEpoch,
   sampleGalaxyPathScene,
 } from "../../utils/cosmologyPhysics.js";
@@ -115,6 +116,8 @@ export function createOuterSpaceEngine(container, callbacks) {
 
   const width = Math.max(1, container.clientWidth);
   const height = Math.max(1, container.clientHeight);
+  let cachedViewW = width;
+  let cachedViewH = height;
   // Generous near/far planes prevent close-up mini-system clipping AND far deep-field +10 Gyr clipping
   const camera = new THREE.PerspectiveCamera(46, width / height, 0.2, 380000);
 
@@ -772,18 +775,6 @@ export function createOuterSpaceEngine(container, callbacks) {
     });
   }
 
-  // Directional arrowhead gliding ahead of M31 along its live velocity vector
-  const m31ArrowGeo = new THREE.ConeGeometry(40, 122, 14);
-  const m31ArrowMat = new THREE.MeshBasicMaterial({
-    color: "#6ee7b7",
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-  });
-  const m31ArrowMesh = new THREE.Mesh(m31ArrowGeo, m31ArrowMat);
-  m31ArrowMesh.renderOrder = 10;
-  cosmicVisualsGroup.add(m31ArrowMesh);
-
   // Milky Way galactic pole axis matching milkyWayGroup tilt (0.21, 0, -0.09)
   const galacticSpinAxis = new THREE.Vector3(0, 1, 0)
     .applyEuler(new THREE.Euler(0.21, 0, -0.09, "XZY"))
@@ -794,9 +785,8 @@ export function createOuterSpaceEngine(container, callbacks) {
   const mergerWarmEllipticalTint = new THREE.Color("#ffe0b8");
   const tmpTintColor = new THREE.Color(1, 1, 1);
   const tmpMwTintColor = new THREE.Color(1, 1, 1);
-  const tmpM31Tangent = new THREE.Vector3();
-  const tmpM31Up = new THREE.Vector3(0, 1, 0);
   const mwPosSceneVec = new THREE.Vector3(0, 0, 0);
+  const scratchGalState = { sx: 0, sy: 0, sz: 0, opacity: 1, mergedFraction: 0, active: true };
 
   let currentCosmicDeltaYears = 0;
   let currentCosmicOutcome = "merger";
@@ -1752,6 +1742,8 @@ export function createOuterSpaceEngine(container, callbacks) {
   const handleResize = () => {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
+    cachedViewW = w;
+    cachedViewH = h;
     const pr = Math.min(window.devicePixelRatio || 1, 1.25);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -1773,8 +1765,13 @@ export function createOuterSpaceEngine(container, callbacks) {
   // === 6. MAIN 60FPS ANIMATION LOOP ===
   let rafId = null;
   let lastFrameMs = performance.now();
+  let lastLabelDeclutterMs = 0;
   let elapsedSec = 0;
   const tmpCamLocal = new THREE.Vector3();
+  // Reusable zero-allocation label decluttering scratch arrays
+  const labelCandidates = [];
+  const placedLabelBoxes = [];
+  const visibleLabelSnapshots = [];
 
   const loop = (nowMs) => {
     if (document.hidden) {
@@ -1823,24 +1820,20 @@ export function createOuterSpaceEngine(container, callbacks) {
       animatedJetMaterials[i].uniforms.uTime.value = elapsedSec;
     }
 
-    // 3. Single-source-of-truth 3D positions for MW–M31 barycentric Local Group + radial Hubble external galaxies
+    // 3. Zero-allocation O(1) precomputed 3D positions for MW–M31 barycentric Local Group + radial Hubble external galaxies
     const mergerBlend = cosmicStateCache.m31MergerBlend || 0;
-    const mwState = getGalaxyStateAtEpoch(
+    evalGalaxySceneInto(
       "milky-way",
       currentCosmicDeltaYears,
-      currentCosmicOutcome
+      currentCosmicOutcome,
+      scratchGalState
     );
-    mwPosSceneVec.set(
-      mwState.posScene[0],
-      mwState.posScene[1],
-      mwState.posScene[2]
-    );
+    mwPosSceneVec.set(scratchGalState.sx, scratchGalState.sy, scratchGalState.sz);
 
     if (milkyWayGroup) {
       milkyWayGroup.position.copy(mwPosSceneVec);
       if (milkyWayEntry) milkyWayEntry.worldPos.copy(mwPosSceneVec);
       milkyWayGroup.rotation.y = patternAngleRad;
-      // In Merger mode (~6.2 -> 8.2 Gyr), puff spiral disk smoothly into a warm spheroidal/elliptical Milkomeda remnant!
       milkyWayGroup.scale.set(
         1.0 + 0.14 * mergerBlend,
         1.0 + 1.85 * mergerBlend,
@@ -1884,46 +1877,37 @@ export function createOuterSpaceEngine(container, callbacks) {
 
     // LMC & SMC: near-polar decaying binary orbit attached to moving MW center -> fade smoothly into MW halo ~2.0-2.5 Gyr
     if (lmcEntry) {
-      const lmcState = getGalaxyStateAtEpoch(
+      evalGalaxySceneInto(
         "lmc",
         currentCosmicDeltaYears,
-        currentCosmicOutcome
+        currentCosmicOutcome,
+        scratchGalState
       );
-      lmcEntry.worldPos.set(
-        lmcState.posScene[0],
-        lmcState.posScene[1],
-        lmcState.posScene[2]
-      );
+      lmcEntry.worldPos.set(scratchGalState.sx, scratchGalState.sy, scratchGalState.sz);
       lmcEntry.group.position.copy(lmcEntry.worldPos);
-      applyGroupOpacity(lmcEntry, lmcOpacityTargets, lmcState.opacity);
+      applyGroupOpacity(lmcEntry, lmcOpacityTargets, scratchGalState.opacity);
     }
     if (smcEntry) {
-      const smcState = getGalaxyStateAtEpoch(
+      evalGalaxySceneInto(
         "smc",
         currentCosmicDeltaYears,
-        currentCosmicOutcome
+        currentCosmicOutcome,
+        scratchGalState
       );
-      smcEntry.worldPos.set(
-        smcState.posScene[0],
-        smcState.posScene[1],
-        smcState.posScene[2]
-      );
+      smcEntry.worldPos.set(scratchGalState.sx, scratchGalState.sy, scratchGalState.sz);
       smcEntry.group.position.copy(smcEntry.worldPos);
-      applyGroupOpacity(smcEntry, smcOpacityTargets, smcState.opacity);
+      applyGroupOpacity(smcEntry, smcOpacityTargets, scratchGalState.opacity);
     }
 
-    // Andromeda (M31): exact single-source-of-truth barycentric Merger or Fly-by trajectory
+    // Andromeda (M31): O(1) precomputed barycentric Merger or Fly-by trajectory
     if (andromedaEntry) {
-      const m31State = getGalaxyStateAtEpoch(
+      evalGalaxySceneInto(
         "andromeda",
         currentCosmicDeltaYears,
-        currentCosmicOutcome
+        currentCosmicOutcome,
+        scratchGalState
       );
-      andromedaEntry.worldPos.set(
-        m31State.posScene[0],
-        m31State.posScene[1],
-        m31State.posScene[2]
-      );
+      andromedaEntry.worldPos.set(scratchGalState.sx, scratchGalState.sy, scratchGalState.sz);
       andromedaEntry.group.position.copy(andromedaEntry.worldPos);
       andromedaEntry.group.scale.set(
         1.0 + 0.18 * mergerBlend,
@@ -1953,16 +1937,13 @@ export function createOuterSpaceEngine(container, callbacks) {
 
     // Triangulum (M33): bound companion orbiting the moving M31 center in both Merger & Fly-by modes
     if (triangulumEntry) {
-      const m33State = getGalaxyStateAtEpoch(
+      evalGalaxySceneInto(
         "triangulum",
         currentCosmicDeltaYears,
-        currentCosmicOutcome
+        currentCosmicOutcome,
+        scratchGalState
       );
-      triangulumEntry.worldPos.set(
-        m33State.posScene[0],
-        m33State.posScene[1],
-        m33State.posScene[2]
-      );
+      triangulumEntry.worldPos.set(scratchGalState.sx, scratchGalState.sy, scratchGalState.sz);
       triangulumEntry.group.position.copy(triangulumEntry.worldPos);
     }
 
@@ -1976,17 +1957,18 @@ export function createOuterSpaceEngine(container, callbacks) {
 
     for (let i = 0; i < externalRadialTrails.length; i += 1) {
       const item = externalRadialTrails[i];
-      const extSt = getGalaxyStateAtEpoch(
+      evalGalaxySceneInto(
         item.id,
         currentCosmicDeltaYears,
-        currentCosmicOutcome
+        currentCosmicOutcome,
+        scratchGalState
       );
-      item.entry.worldPos.set(extSt.posScene[0], extSt.posScene[1], extSt.posScene[2]);
+      item.entry.worldPos.set(scratchGalState.sx, scratchGalState.sy, scratchGalState.sz);
       item.entry.group.position.copy(item.entry.worldPos);
 
-      item.trailPosArr[3] = extSt.posScene[0];
-      item.trailPosArr[4] = extSt.posScene[1];
-      item.trailPosArr[5] = extSt.posScene[2];
+      item.trailPosArr[3] = scratchGalState.sx;
+      item.trailPosArr[4] = scratchGalState.sy;
+      item.trailPosArr[5] = scratchGalState.sz;
       item.trailGeo.attributes.position.needsUpdate = true;
       item.trailLine.visible = currentCosmicDeltaYears > 1e6;
     }
@@ -2003,23 +1985,6 @@ export function createOuterSpaceEngine(container, callbacks) {
       !isTightInsideStarOrSol &&
       (cosmicVisualsForced || currentCosmicDeltaYears > 0 || camOriginDist > 1950);
     cosmicVisualsGroup.visible = showCosmicGuides;
-    if (showCosmicGuides && andromedaEntry) {
-      const tNext = Math.min(10e9, currentCosmicDeltaYears + 25e6);
-      const tPrev = Math.max(0, tNext - 25e6);
-      const pA = getGalaxyStateAtEpoch("andromeda", tPrev, currentCosmicOutcome).posScene;
-      const pB = getGalaxyStateAtEpoch("andromeda", tNext, currentCosmicOutcome).posScene;
-      tmpM31Tangent.set(pB[0] - pA[0], pB[1] - pA[1], pB[2] - pA[2]);
-      const tLen = tmpM31Tangent.length();
-      const hideArrow = cosmicStateCache.m31MergerBlend > 0.72 || tLen < 1e-4;
-      m31ArrowMesh.visible = !hideArrow;
-      if (!hideArrow) {
-        tmpM31Tangent.divideScalar(tLen);
-        m31ArrowMesh.position
-          .copy(andromedaEntry.worldPos)
-          .addScaledVector(tmpM31Tangent, 300);
-        m31ArrowMesh.quaternion.setFromUnitVectors(tmpM31Up, tmpM31Tangent);
-      }
-    }
 
     cosmicWebMesh.scale.setScalar(scaleFactor);
     if (cosmicWebMesh.userData?.lineMat) {
@@ -2337,152 +2302,163 @@ export function createOuterSpaceEngine(container, callbacks) {
       Math.min(1, dtSec * 8.5);
     selectionShadowHalo.visible = selectionShadowMat.opacity > 0.015;
 
-    // Update floating 3D name tags ONLY when `Labels` toggle is ON, with screen-space collision decluttering
+    // Update floating 3D name tags ONLY when `Labels` toggle is ON.
+    // Throttle screen-space overlap decluttering to ~10 Hz (zero per-frame layout reads / zero heap churn!)
     if (userLayerPrefs.labels) {
-      const viewW = Math.max(1, container.clientWidth);
-      const viewH = Math.max(1, container.clientHeight);
-      const isExtragalacticView = camOriginDist > 1750;
-      const candidates = [];
+      if (nowMs - lastLabelDeclutterMs >= 100 || visibleLabelSnapshots.length === 0) {
+        lastLabelDeclutterMs = nowMs;
+        const viewW = cachedViewW;
+        const viewH = cachedViewH;
+        const isExtragalacticView = camOriginDist > 1750;
+        labelCandidates.length = 0;
 
-      const collectLabels = (list) => {
-        for (let i = 0; i < list.length; i += 1) {
-          const le = list[i];
-          const entry = objectRegistry.get(le.id);
-          if (
-            !entry ||
-            !layerGroups[entry.layerKey]?.visible ||
-            entry.group.visible === false ||
-            (typeof entry.cosmicOpacity === "number" && entry.cosmicOpacity < 0.08)
-          ) {
-            le.sprite.visible = false;
+        const collectLabels = (list) => {
+          for (let i = 0; i < list.length; i += 1) {
+            const le = list[i];
+            const entry = objectRegistry.get(le.id);
+            if (
+              !entry ||
+              !layerGroups[entry.layerKey]?.visible ||
+              entry.group.visible === false ||
+              (typeof entry.cosmicOpacity === "number" && entry.cosmicOpacity < 0.08)
+            ) {
+              le.sprite.visible = false;
+              continue;
+            }
+            if (entry.obj.kind === "exoplanet" && entry.obj.parentId !== activeStarSystemHostId) {
+              le.sprite.visible = false;
+              continue;
+            }
+
+            const galaxyTag = isGalaxyLandmark(entry.obj);
+            if (!galaxyTag && isExtragalacticView && entry.obj.id !== "solar-system") {
+              le.sprite.visible = false;
+              continue;
+            }
+
+            const camDist = camera.position.distanceTo(entry.worldPos);
+            const maxDist = galaxyTag
+              ? 28000
+              : entry.obj.category === "black-holes"
+                ? 14000
+                : entry.obj.category === "nebulae"
+                  ? 4200
+                  : entry.obj.kind === "exoplanet"
+                    ? 240
+                    : 2400;
+            const isTightHost =
+              entry.obj.id === "solar-system" || entry.obj.id === activeStarSystemHostId;
+            const minShowDist =
+              entry.obj.id === "milky-way"
+                ? 950
+                : isTightHost
+                  ? entry.obj.id === "solar-system"
+                    ? 125
+                    : 48
+                  : (entry.obj.sceneRadius || 1) * 1.1;
+
+            if (camDist >= maxDist || camDist <= minShowDist) {
+              le.sprite.visible = false;
+              continue;
+            }
+
+            projVec.set(
+              entry.worldPos.x,
+              entry.worldPos.y + le.yOffset,
+              entry.worldPos.z
+            ).project(camera);
+            if (projVec.z < -1 || projVec.z > 1) {
+              le.sprite.visible = false;
+              continue;
+            }
+            const sx = (projVec.x * 0.5 + 0.5) * viewW;
+            const sy = (-projVec.y * 0.5 + 0.5) * viewH;
+
+            let priority = 10;
+            if (entry.obj.id === "milky-way" || entry.obj.id === "andromeda" || entry.obj.id === "m87-star") {
+              priority = 100;
+            } else if (entry.obj.id === "centaurus-a" || entry.obj.id === "triangulum" || entry.obj.id === "whirlpool-galaxy" || entry.obj.id === "sombrero-galaxy" || entry.obj.id === "ton-618") {
+              priority = 90;
+            } else if (entry.obj.id === "lmc" || entry.obj.id === "smc") {
+              priority = isExtragalacticView ? 82 : 68;
+            } else if (entry.obj.id === "solar-system" || entry.obj.id === "sagittarius-a") {
+              priority = isExtragalacticView ? 55 : 95;
+            } else if (entry.obj.kind === "exoplanet") {
+              priority = 88;
+            } else if (entry.obj.category === "nebulae") {
+              priority = 60;
+            }
+
+            labelCandidates.push({
+              le,
+              entry,
+              maxDist,
+              minShowDist,
+              isTightHost,
+              galaxyTag,
+              sx,
+              sy,
+              priority,
+            });
+          }
+        };
+
+        collectLabels(staticLabelEntries);
+        collectLabels(dynamicLabelEntries);
+        labelCandidates.sort((a, b) => b.priority - a.priority);
+
+        placedLabelBoxes.length = 0;
+        visibleLabelSnapshots.length = 0;
+        for (let i = 0; i < labelCandidates.length; i += 1) {
+          const c = labelCandidates[i];
+          const boxW = c.galaxyTag ? 132 : 92;
+          const boxH = c.galaxyTag ? 34 : 22;
+          let collides = false;
+          for (let j = 0; j < placedLabelBoxes.length; j += 1) {
+            const b = placedLabelBoxes[j];
+            if (
+              Math.abs(c.sx - b.x) < (boxW + b.w) * 0.5 &&
+              Math.abs(c.sy - b.y) < (boxH + b.h) * 0.5
+            ) {
+              collides = true;
+              break;
+            }
+          }
+          if (collides) {
+            c.le.sprite.visible = false;
             continue;
           }
-          if (entry.obj.kind === "exoplanet" && entry.obj.parentId !== activeStarSystemHostId) {
-            le.sprite.visible = false;
-            continue;
-          }
-
-          const galaxyTag = isGalaxyLandmark(entry.obj);
-          // Fade individual star & nebula labels out cleanly when pulled out to extragalactic overview so galaxy labels dominate!
-          if (!galaxyTag && isExtragalacticView && entry.obj.id !== "solar-system") {
-            le.sprite.visible = false;
-            continue;
-          }
-
-          const camDist = camera.position.distanceTo(entry.worldPos);
-          const maxDist = galaxyTag
-            ? 28000
-            : entry.obj.category === "black-holes"
-              ? 14000
-              : entry.obj.category === "nebulae"
-                ? 4200
-                : entry.obj.kind === "exoplanet"
-                  ? 240
-                  : 2400;
-          const isTightHost =
-            entry.obj.id === "solar-system" || entry.obj.id === activeStarSystemHostId;
-          const minShowDist =
-            entry.obj.id === "milky-way"
-              ? 950
-              : isTightHost
-                ? entry.obj.id === "solar-system"
-                  ? 125
-                  : 48
-                : (entry.obj.sceneRadius || 1) * 1.1;
-
-          if (camDist >= maxDist || camDist <= minShowDist) {
-            le.sprite.visible = false;
-            continue;
-          }
-
-          // Project anchor to 2D viewport coordinates for lightweight screen-space collision decluttering
-          projVec.set(
-            entry.worldPos.x,
-            entry.worldPos.y + le.yOffset,
-            entry.worldPos.z
-          ).project(camera);
-          if (projVec.z < -1 || projVec.z > 1) {
-            le.sprite.visible = false;
-            continue;
-          }
-          const sx = (projVec.x * 0.5 + 0.5) * viewW;
-          const sy = (-projVec.y * 0.5 + 0.5) * viewH;
-
-          // Priority: Major galaxies first in wide view, local heroes first when inside Milky Way
-          let priority = 10;
-          if (entry.obj.id === "milky-way" || entry.obj.id === "andromeda" || entry.obj.id === "m87-star") {
-            priority = 100;
-          } else if (entry.obj.id === "centaurus-a" || entry.obj.id === "triangulum" || entry.obj.id === "whirlpool-galaxy" || entry.obj.id === "sombrero-galaxy" || entry.obj.id === "ton-618") {
-            priority = 90;
-          } else if (entry.obj.id === "lmc" || entry.obj.id === "smc") {
-            priority = isExtragalacticView ? 82 : 68;
-          } else if (entry.obj.id === "solar-system" || entry.obj.id === "sagittarius-a") {
-            priority = isExtragalacticView ? 55 : 95;
-          } else if (entry.obj.kind === "exoplanet") {
-            priority = 88;
-          } else if (entry.obj.category === "nebulae") {
-            priority = 60;
-          }
-
-          candidates.push({
-            le,
-            entry,
-            camDist,
-            maxDist,
-            minShowDist,
-            isTightHost,
-            galaxyTag,
-            sx,
-            sy,
-            priority,
-          });
+          placedLabelBoxes.push({ x: c.sx, y: c.sy, w: boxW, h: boxH });
+          c.le.sprite.visible = true;
+          visibleLabelSnapshots.push(c);
         }
-      };
+      }
 
-      collectLabels(staticLabelEntries);
-      collectLabels(dynamicLabelEntries);
-      candidates.sort((a, b) => b.priority - a.priority);
-
-      const placedBoxes = [];
-      for (let i = 0; i < candidates.length; i += 1) {
-        const c = candidates[i];
-        const boxW = c.galaxyTag ? 132 : 92;
-        const boxH = c.galaxyTag ? 34 : 22;
-        let collides = false;
-        for (let j = 0; j < placedBoxes.length; j += 1) {
-          const b = placedBoxes[j];
-          if (
-            Math.abs(c.sx - b.x) < (boxW + b.w) * 0.5 &&
-            Math.abs(c.sy - b.y) < (boxH + b.h) * 0.5
-          ) {
-            collides = true;
-            break;
-          }
-        }
-        if (collides) {
+      // Smooth 60fps position + scale update ONLY for visible labels (zero allocations)
+      for (let i = 0; i < visibleLabelSnapshots.length; i += 1) {
+        const c = visibleLabelSnapshots[i];
+        if (!c.entry.group.visible) {
           c.le.sprite.visible = false;
           continue;
         }
-        placedBoxes.push({ x: c.sx, y: c.sy, w: boxW, h: boxH });
-
-        c.le.sprite.visible = true;
         c.le.sprite.position.set(
           c.entry.worldPos.x,
           c.entry.worldPos.y + c.le.yOffset,
           c.entry.worldPos.z
         );
-        const sc = THREE.MathUtils.clamp(c.camDist * (c.galaxyTag ? 0.044 : 0.036), 1.0, 220);
+        const camDist = camera.position.distanceTo(c.entry.worldPos);
+        const sc = THREE.MathUtils.clamp(camDist * (c.galaxyTag ? 0.044 : 0.036), 1.0, 220);
         const aspect = c.le.aspect || 5.7;
         const hScale = c.galaxyTag ? sc * 1.15 : sc * 0.84;
         c.le.sprite.scale.set(hScale * aspect, hScale, 1);
 
         const baseOp = THREE.MathUtils.clamp(
-          1 - (c.camDist / c.maxDist) * 0.45,
+          1 - (camDist / c.maxDist) * 0.45,
           0.42,
           c.galaxyTag ? 0.94 : 0.86
         );
         const nearFade = c.isTightHost
-          ? THREE.MathUtils.clamp((c.camDist - c.minShowDist) / 70, 0, 1)
+          ? THREE.MathUtils.clamp((camDist - c.minShowDist) / 70, 0, 1)
           : 1;
         c.le.mat.opacity = baseOp * nearFade;
       }
