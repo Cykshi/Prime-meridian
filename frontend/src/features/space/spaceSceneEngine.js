@@ -30,7 +30,9 @@ import {
 } from "./spaceCatalog.js";
 import {
   SOLAR_SYSTEM_ELEMENTS,
+  TWO_PI,
   dateToJulianDate,
+  getLiveJD,
   julianDateToDate,
   sampleKeplerOrbitCurve,
 } from "../../utils/keplerOrbit.js";
@@ -351,12 +353,13 @@ export function createSpaceSceneEngine(container, callbacks) {
   let earthCloudsMesh = null;
   const ringUniformTargets = [];
 
-  // Independent planetary orbital simulation clock (starts at current UTC J2000-derived epoch, playing smoothly at 20 d/s)
-  const BASE_SOLAR_DAYS_PER_SEC = 20.0;
-  let orbitPlaying = true;
-  let simJD = dateToJulianDate(new Date());
-  let simJdTarget = null;
+  // True 1x LIVE real-time UTC planetary clock on initial load (zero drift, visibilitychange resynced)
+  const LIVE_DAYS_PER_SEC = 1 / 86400;
   let isLiveClock = true;
+  let orbitPlaying = true;
+  let timeScaleDaysPerSec = LIVE_DAYS_PER_SEC;
+  let simJD = getLiveJD();
+  let simJdTarget = null;
   let simulationDate = julianDateToDate(simJD);
   let bodyPositions = computeSolarSystemPositions(simJD);
 
@@ -1809,20 +1812,26 @@ export function createSpaceSceneEngine(container, callbacks) {
     emitReplayTelemetry(true);
   }
 
-  function setSimulationDate(dateOrNull) {
+  function snapToLiveNow() {
     if (activeReplay) {
       stopMissionReplay({ parkAtTarget: false });
     }
-    if (!dateOrNull) {
-      isLiveClock = true;
-      orbitPlaying = true;
-      simJdTarget = dateToJulianDate(new Date());
-      simulationDate = julianDateToDate(simJdTarget);
-    } else {
-      isLiveClock = false;
-      orbitPlaying = false;
-      simJdTarget = dateToJulianDate(dateOrNull);
-      simulationDate = new Date(dateOrNull.getTime());
+    isLiveClock = true;
+    orbitPlaying = true;
+    timeScaleDaysPerSec = LIVE_DAYS_PER_SEC;
+    simJdTarget = null;
+    simJD = getLiveJD();
+    simulationDate = julianDateToDate(simJD);
+    updateSolarSystemPositionsInPlace(bodyPositions, simJD, elapsedSec);
+    for (let i = 0; i < CELESTIAL_BODIES.length; i += 1) {
+      const body = CELESTIAL_BODIES[i];
+      const g = bodyGroups.get(body.id);
+      const p = bodyPositions.get(body.id);
+      if (g && p) g.position.set(p.scene[0], p.scene[1], p.scene[2]);
+    }
+    if (earthSatellites.length > 0) {
+      propagateEarthSatellitesInPlace(earthSatellites, simulationDate, 8.5);
+      syncEarthSatLod(elapsedSec, true);
     }
     applyAllLayerVisibility();
     if (selectedId && orbitRingEnabled) {
@@ -1830,9 +1839,57 @@ export function createSpaceSceneEngine(container, callbacks) {
     }
   }
 
+  function setSimulationDate(dateOrNull) {
+    if (!dateOrNull) {
+      snapToLiveNow();
+      return;
+    }
+    if (activeReplay) {
+      stopMissionReplay({ parkAtTarget: false });
+    }
+    isLiveClock = false;
+    orbitPlaying = false;
+    simJdTarget = dateToJulianDate(dateOrNull);
+    simulationDate = new Date(dateOrNull.getTime());
+    applyAllLayerVisibility();
+    if (selectedId && orbitRingEnabled) {
+      showOrbitRingForId(selectedId);
+    }
+  }
+
+  function setTimeScaleMode(daysPerSec, { live = false } = {}) {
+    if (live) {
+      snapToLiveNow();
+      return;
+    }
+    isLiveClock = false;
+    simJdTarget = null;
+    timeScaleDaysPerSec = Math.max(LIVE_DAYS_PER_SEC, Number(daysPerSec) || 15);
+    orbitPlaying = true;
+  }
+
   function setOrbitPlaying(playing) {
-    orbitPlaying = Boolean(playing);
-    if (orbitPlaying) simJdTarget = null;
+    const next = Boolean(playing);
+    if (!next) {
+      isLiveClock = false;
+      orbitPlaying = false;
+      return;
+    }
+    simJdTarget = null;
+    orbitPlaying = true;
+    if (!isLiveClock && timeScaleDaysPerSec <= LIVE_DAYS_PER_SEC * 1.1) {
+      timeScaleDaysPerSec = 15;
+    }
+  }
+
+  function getSimState() {
+    return {
+      simJD,
+      date: julianDateToDate(simJD),
+      isLive: isLiveClock,
+      orbitPlaying,
+      timeScaleDaysPerSec,
+    };
   }
 
   function applyAllLayerVisibility() {
@@ -2371,17 +2428,21 @@ export function createSpaceSceneEngine(container, callbacks) {
           : Math.hypot(bAu[0] - eAu[0], bAu[1] - eAu[1], bAu[2] - eAu[2]);
       // Real instantaneous GeoMoon distance for Moon (~356,500–406,700 km perigee/apogee) & exact AU*km for all bodies
       const distEarthKm = distEarthAu * AU_KM;
+      const vKms =
+        Number.isFinite(bp?.velocityKms) && bp.velocityKms > 0
+          ? Number(bp.velocityKms.toFixed(2))
+          : body.orbitalVelocityKms || 0;
       return {
         distEarthKm,
         distEarthAu: distEarthKm / AU_KM,
         distEarthLd: distEarthKm / LD_KM,
         distSunAu,
         distSunKm: distSunAu * AU_KM,
+        distSunMkm: (distSunAu * AU_KM) / 1e6,
         altitudeKm: body.localOrbitKm || null,
-        velocityKms:
-          Number.isFinite(bp?.velocityKms) && bp.velocityKms > 0
-            ? Number(bp.velocityKms.toFixed(2))
-            : body.orbitalVelocityKms || 0,
+        velocityKms: vKms,
+        velocityKmh: Math.round(vKms * 3600),
+        isLive: isLiveClock,
       };
     }
 
@@ -2469,8 +2530,11 @@ export function createSpaceSceneEngine(container, callbacks) {
         distEarthLd: distEarthKm / LD_KM,
         distSunAu,
         distSunKm: distSunAu * AU_KM,
+        distSunMkm: (distSunAu * AU_KM) / 1e6,
         altitudeKm: null,
         velocityKms: phys.velocityKms,
+        velocityKmh: Math.round((phys.velocityKms || 0) * 3600),
+        isLive: isLiveClock,
       };
     }
 
@@ -2964,6 +3028,13 @@ export function createSpaceSceneEngine(container, callbacks) {
     bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
   };
 
+  const handleVisibilityChange = () => {
+    if (!document.hidden && isLiveClock) {
+      simJD = getLiveJD();
+      simulationDate = julianDateToDate(simJD);
+    }
+  };
+
   domEl.style.cursor = "grab";
   domEl.addEventListener("pointerdown", handlePointerDown);
   window.addEventListener("pointermove", handlePointerMove);
@@ -2971,6 +3042,7 @@ export function createSpaceSceneEngine(container, callbacks) {
   window.addEventListener("pointercancel", handlePointerUp);
   domEl.addEventListener("dblclick", handleDoubleClick);
   window.addEventListener("resize", handleResize);
+  document.addEventListener("visibilitychange", handleVisibilityChange);
 
   // === 11. MAIN 60FPS ANIMATION LOOP ===
   let rafId = null;
@@ -3013,9 +3085,11 @@ export function createSpaceSceneEngine(container, callbacks) {
     zodiacalGasVeil.material.uniforms.uTime.value = elapsedSec;
     heliosphereEnvelope.update(dtSec, elapsedSec, camera.position.length());
 
-    // 2. Advance independent Keplerian planetary clock every frame (zero allocation, updated BEFORE delta-tracking!)
+    // 2. Advance planetary clock (exact getLiveJD() in 1x LIVE mode -> zero drift; smooth time-lapse otherwise!)
     if (!activeReplay) {
-      if (simJdTarget !== null) {
+      if (isLiveClock && orbitPlaying) {
+        simJD = getLiveJD();
+      } else if (simJdTarget !== null) {
         const diffJd = simJdTarget - simJD;
         if (Math.abs(diffJd) < 0.05) {
           simJD = simJdTarget;
@@ -3024,10 +3098,14 @@ export function createSpaceSceneEngine(container, callbacks) {
           simJD += diffJd * Math.min(1, dtSec * 6.5);
         }
       } else if (orbitPlaying) {
-        simJD += BASE_SOLAR_DAYS_PER_SEC * throttleMultiplier * dtSec;
+        simJD += timeScaleDaysPerSec * dtSec;
       }
       simulationDate = julianDateToDate(simJD);
-      updateSolarSystemPositionsInPlace(bodyPositions, simJD, elapsedSec);
+      updateSolarSystemPositionsInPlace(
+        bodyPositions,
+        simJD,
+        isLiveClock ? 0 : elapsedSec
+      );
 
       for (let i = 0; i < CELESTIAL_BODIES.length; i += 1) {
         const body = CELESTIAL_BODIES[i];
@@ -3043,16 +3121,35 @@ export function createSpaceSceneEngine(container, callbacks) {
       if (p) rt.material.uniforms.uPlanetPos.value.set(p.scene[0], p.scene[1], p.scene[2]);
     }
 
-    // 3. Smooth capped axial rotation (respects Venus retrograde 177.4 deg & Uranus 97.8 deg tilt without strobing)
-    const spinScale = Math.min(2.2, 0.8 + throttleMultiplier * 0.45);
-    for (const body of CELESTIAL_BODIES) {
-      const m = bodyMeshes.get(body.id);
-      if (m && body.rotationSpeed) {
-        m.rotation.y += body.rotationSpeed * spinScale * dtSec;
+    // 3. Axial rotation: true 1x sidereal rotation in LIVE mode (Earth = 23h 56m 4s), smooth capped spin in time-lapse
+    if (orbitPlaying && !activeReplay) {
+      if (isLiveClock) {
+        for (const body of CELESTIAL_BODIES) {
+          const m = bodyMeshes.get(body.id);
+          if (!m) continue;
+          const el = SOLAR_SYSTEM_ELEMENTS[body.id];
+          if (el?.siderealPeriodSec) {
+            m.rotation.y += (TWO_PI / el.siderealPeriodSec) * dtSec;
+          } else if (body.id === "sun") {
+            m.rotation.y += (TWO_PI / (25.38 * 86400)) * dtSec;
+          }
+        }
+        if (earthCloudsMesh) {
+          earthCloudsMesh.rotation.y += (TWO_PI / 84500) * dtSec;
+        }
+      } else {
+        const speedLog = Math.log10(1 + Math.max(1, timeScaleDaysPerSec * 86400));
+        const spinScale = Math.min(2.4, 0.35 + speedLog * 0.32);
+        for (const body of CELESTIAL_BODIES) {
+          const m = bodyMeshes.get(body.id);
+          if (m && body.rotationSpeed) {
+            m.rotation.y += body.rotationSpeed * spinScale * dtSec;
+          }
+        }
+        if (earthCloudsMesh) {
+          earthCloudsMesh.rotation.y += 0.082 * spinScale * dtSec;
+        }
       }
-    }
-    if (earthCloudsMesh) {
-      earthCloudsMesh.rotation.y += 0.082 * spinScale * dtSec;
     }
     mainBeltMesh.rotation.y += 0.0018 * dtSec;
     mainBeltDustPoints.rotation.y += 0.0012 * dtSec;
@@ -3614,8 +3711,11 @@ export function createSpaceSceneEngine(container, callbacks) {
     setNearEarthAsteroids,
     selectObjectById,
     setOrbitRingVisible,
+    snapToLiveNow,
     setSimulationDate,
+    setTimeScaleMode,
     setOrbitPlaying,
+    getSimState,
     startMissionReplay,
     setReplayPaused,
     setReplaySpeed,
@@ -3636,6 +3736,7 @@ export function createSpaceSceneEngine(container, callbacks) {
       window.removeEventListener("pointercancel", handlePointerUp);
       domEl.removeEventListener("dblclick", handleDoubleClick);
       window.removeEventListener("resize", handleResize);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       clearSelectedOrbitRing();
       kuiperBeltParticles.geometry.dispose();
       kuiperBeltParticles.material.dispose();

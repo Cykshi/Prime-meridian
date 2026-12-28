@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Clock, Minus, Pause, Play, RotateCcw } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Clock, Minus, Pause, Play, RotateCcw } from "lucide-react";
 import {
   COSMIC_OUTCOMES,
   COSMIC_SLIDER_TICKS,
@@ -40,6 +40,7 @@ function CosmicTimeMachine({
   onJumpToYears,
   onScrubYears,
   onReset,
+  onOpenCosmicHistory,
 }) {
   const [showMath, setShowMath] = useState(false);
 
@@ -110,15 +111,28 @@ function CosmicTimeMachine({
               Cosmic Time Machine
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => onToggleOpen(false)}
-            aria-label="Collapse Cosmic Time Machine"
-            title="Minimize"
-            className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-300 transition-colors hover:bg-white/12 hover:text-white"
-          >
-            <Minus size={12} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {onOpenCosmicHistory && (
+              <button
+                type="button"
+                onClick={onOpenCosmicHistory}
+                title="Open full standalone Big Bang to +10B yrs Cosmic History experience"
+                className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2 text-[10px] font-semibold text-violet-100 transition-colors hover:border-violet-300/70 hover:bg-violet-500/25 hover:text-white"
+              >
+                <span>Big Bang → +10B</span>
+                <ArrowUpRight size={10.5} className="shrink-0" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onToggleOpen(false)}
+              aria-label="Collapse Cosmic Time Machine"
+              title="Minimize"
+              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-slate-300 transition-colors hover:bg-white/12 hover:text-white"
+            >
+              <Minus size={12} />
+            </button>
+          </div>
         </div>
 
         {/* Row 2: Epoch & Playback */}

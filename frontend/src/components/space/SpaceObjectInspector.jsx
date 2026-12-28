@@ -110,7 +110,7 @@ function formatLiveDistSun(au) {
   if (!Number.isFinite(au)) return "—";
   if (au < 0.001) return "0.00 AU";
   if (au < 0.1) return `${Math.round(au * AU_KM).toLocaleString()} km`;
-  return `${au.toFixed(2)} AU`;
+  return `${au.toFixed(3)} AU`;
 }
 
 function formatAltitudeKm(km) {
@@ -427,10 +427,17 @@ function SpaceObjectInspector({
             <span className="font-mono text-[9.5px] font-semibold tracking-[0.14em] text-sky-300 uppercase">
               Live Telemetry
             </span>
-            <span className="inline-flex items-center gap-1.5 font-mono text-[9px] text-emerald-300">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              REAL-TIME
-            </span>
+            {telemetry?.isLive === false ? (
+              <span className="inline-flex items-center gap-1.5 font-mono text-[9px] text-amber-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                SIMULATED
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 font-mono text-[9px] text-emerald-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                LIVE · 1× UTC
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
@@ -449,16 +456,28 @@ function SpaceObjectInspector({
               <p className="mt-0.5 font-mono text-xs font-bold tabular-nums text-white">
                 {formatLiveDistSun(telemetry?.distSunAu)}
               </p>
+              {Number.isFinite(telemetry?.distSunMkm) && telemetry.distSunMkm >= 1 && (
+                <p className="font-mono text-[9.5px] tabular-nums text-slate-400">
+                  {telemetry.distSunMkm >= 1000
+                    ? `${telemetry.distSunMkm.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}M km`
+                    : `${telemetry.distSunMkm.toFixed(1)}M km`}
+                </p>
+              )}
             </div>
             <div>
               <p className="font-mono text-[9px] tracking-wider text-slate-400 uppercase">
-                {isMeteorShower ? "Entry Speed" : "Velocity"}
+                {isMeteorShower ? "Entry Speed" : "Vis-Viva Speed"}
               </p>
               <p className="mt-0.5 font-mono text-xs font-bold tabular-nums text-white">
                 {Number.isFinite(telemetry?.velocityKms)
-                  ? `${telemetry.velocityKms} km/s`
+                  ? `${telemetry.velocityKms.toFixed(2)} km/s`
                   : `${obj.orbitalVelocityKms || 0} km/s`}
               </p>
+              {Number.isFinite(telemetry?.velocityKmh) && telemetry.velocityKmh > 0 && (
+                <p className="font-mono text-[9.5px] tabular-nums text-slate-400">
+                  {telemetry.velocityKmh.toLocaleString()} km/h
+                </p>
+              )}
             </div>
             <div className="min-w-0">
               <p className="font-mono text-[9px] tracking-wider text-slate-400 uppercase">

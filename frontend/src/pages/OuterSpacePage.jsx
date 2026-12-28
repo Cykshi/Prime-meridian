@@ -1121,6 +1121,7 @@ function OuterSpacePage() {
         onJumpToYears={handleCosmicJumpToYears}
         onScrubYears={handleCosmicScrubYears}
         onReset={handleCosmicReset}
+        onOpenCosmicHistory={() => navigate("/cosmic-history")}
       />
 
       {/* Frameless Floating Epoch Readout (hidden at Today / idle; fades in on Play) */}
@@ -1185,6 +1186,7 @@ function OuterSpacePage() {
               type="button"
               onClick={handleToggleTrack}
               aria-pressed={!isPaused}
+              title="Keep camera centered on selected object"
               style={!isPaused ? ACTIVE_PILL : undefined}
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
                 !isPaused
@@ -1193,7 +1195,7 @@ function OuterSpacePage() {
               }`}
             >
               <Crosshair size={12} className={!isPaused ? "text-sky-300" : "text-slate-400"} />
-              <span>Track</span>
+              <span>Follow</span>
             </button>
 
             <button

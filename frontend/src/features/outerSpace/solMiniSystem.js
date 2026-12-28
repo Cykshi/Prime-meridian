@@ -7,8 +7,8 @@ import {
   J2000_JD,
   SOLAR_SYSTEM_ELEMENTS,
   TWO_PI,
-  dateToJulianDate,
   evalKeplerOrbitInto,
+  getLiveJD,
   sampleKeplerOrbitCurve,
 } from "../../utils/keplerOrbit.js";
 import {
@@ -297,8 +297,8 @@ export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
   labelsGroup.visible = false;
   root.add(labelsGroup);
 
-  // Independent planetary simulation clock (matches /solar-system J2000 UTC epoch, completely decoupled from Cosmic Time Machine!)
-  let solSimJD = dateToJulianDate(new Date());
+  // Independent planetary simulation clock (synced to exact getLiveJD() on load, completely decoupled from Cosmic Time Machine!)
+  let solSimJD = getLiveJD();
   const SOL_MINI_DAYS_PER_SEC = 35.0;
   const keplerScratch = {
     xAu: 0,

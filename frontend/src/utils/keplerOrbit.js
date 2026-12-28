@@ -35,6 +35,13 @@ export function dateToJulianDate(date = new Date()) {
   return ms / 86400000 + 2440587.5;
 }
 
+/**
+ * Exact current UTC Julian Date down to sub-second precision (never stripped to midnight).
+ */
+export function getLiveJD() {
+  return Date.now() / 86400000 + 2440587.5;
+}
+
 export function julianDateToDate(jd) {
   const safeJd = Number.isFinite(jd) ? jd : J2000_JD;
   return new Date((safeJd - 2440587.5) * 86400000);
@@ -266,6 +273,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 0.034,
     spinSign: 1,
+    siderealPeriodSec: 5067014.4, // 58.646 d
     spinRateVisual: 0.04,
   }),
   venus: Object.freeze({
@@ -282,6 +290,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 177.36, // Retrograde axial tilt
     spinSign: -1,
+    siderealPeriodSec: -20996798.4, // -243.0185 d (retrograde)
     spinRateVisual: -0.025,
   }),
   earth: Object.freeze({
@@ -298,6 +307,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 23.439,
     spinSign: 1,
+    siderealPeriodSec: 86164.0905, // 23h 56m 4.09s sidereal day
     spinRateVisual: 0.22,
   }),
   mars: Object.freeze({
@@ -314,6 +324,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 25.19,
     spinSign: 1,
+    siderealPeriodSec: 88642.68, // 24h 37m 22.7s
     spinRateVisual: 0.21,
   }),
   ceres: Object.freeze({
@@ -330,6 +341,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 4.0,
     spinSign: 1,
+    siderealPeriodSec: 32667.0, // 9.074 h
     spinRateVisual: 0.32,
   }),
   jupiter: Object.freeze({
@@ -346,6 +358,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 3.13,
     spinSign: 1,
+    siderealPeriodSec: 35730.0, // 9h 55m 30s
     spinRateVisual: 0.36,
   }),
   saturn: Object.freeze({
@@ -362,6 +375,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 26.73,
     spinSign: 1,
+    siderealPeriodSec: 38361.6, // 10h 39m 22s
     spinRateVisual: 0.33,
   }),
   uranus: Object.freeze({
@@ -378,6 +392,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 97.77, // Sideways retrograde axial tilt
     spinSign: -1,
+    siderealPeriodSec: -62064.0, // -17h 14m 24s (retrograde)
     spinRateVisual: -0.26,
   }),
   neptune: Object.freeze({
@@ -394,6 +409,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 28.32,
     spinSign: 1,
+    siderealPeriodSec: 57996.0, // 16h 6m 36s
     spinRateVisual: 0.27,
   }),
   pluto: Object.freeze({
@@ -410,6 +426,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 122.53,
     spinSign: -1,
+    siderealPeriodSec: -551856.0, // -6.387 d (retrograde)
     spinRateVisual: -0.08,
   }),
   haumea: Object.freeze({
@@ -426,6 +443,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 126.0,
     spinSign: 1,
+    siderealPeriodSec: 14094.0, // 3.915 h
     spinRateVisual: 0.42,
   }),
   makemake: Object.freeze({
@@ -442,6 +460,7 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 29.0,
     spinSign: 1,
+    siderealPeriodSec: 82188.0, // 22.83 h
     spinRateVisual: 0.14,
   }),
   eris: Object.freeze({
@@ -458,6 +477,28 @@ export const SOLAR_SYSTEM_ELEMENTS = Object.freeze({
     hostMassSolar: 1.0,
     obliquityDeg: 78.0,
     spinSign: 1,
+    siderealPeriodSec: 93240.0, // 25.9 h
     spinRateVisual: 0.12,
   }),
+});
+
+/**
+ * 1P/Halley 2061 Apparition Osculating Elements (JPL Horizons: perihelion 2061-07-28, q ≈ 0.593 AU).
+ */
+export const HALLEY_PERIHELION_2061_JD = dateToJulianDate(
+  new Date(Date.UTC(2061, 6, 28, 0, 0, 0))
+);
+
+export const HALLEY_COMET_ELEMENTS = Object.freeze({
+  id: "comet-1p-halley",
+  name: "1P/Halley",
+  aAU: 17.737,
+  e: 0.96658,
+  incDeg: 162.26,
+  raanDeg: 58.42,
+  argPeriDeg: 111.33,
+  meanAnomaly0Deg: 0,
+  periodDays: computeKeplerPeriodDays(17.737, 1.0),
+  epochJD: HALLEY_PERIHELION_2061_JD,
+  hostMassSolar: 1.0,
 });

@@ -11,6 +11,7 @@ const HazardsPage = lazy(() => import("./pages/HazardsPage"));
 const AtmospherePage = lazy(() => import("./pages/AtmospherePage"));
 const SpaceOrbitalPage = lazy(() => import("./pages/SpaceOrbitalPage"));
 const OuterSpacePage = lazy(() => import("./pages/OuterSpacePage"));
+const CosmicHistoryPage = lazy(() => import("./pages/CosmicHistoryPage"));
 const LiveSkyPage = lazy(() => import("./pages/LiveSkyPage"));
 
 function RouteFallback() {
@@ -78,6 +79,7 @@ function App() {
             <Route path="/solar-system" element={<SpaceOrbitalPage />} />
             <Route path="/space/outer-space" element={<OuterSpacePage />} />
             <Route path="/outer-space" element={<OuterSpacePage />} />
+            <Route path="/cosmic-history" element={<CosmicHistoryPage />} />
             <Route path="/space/live-sky" element={<LiveSkyPage />} />
             <Route path="/space/tracks" element={<Navigate to="/space" replace />} />
             <Route path="/space/missions" element={<Navigate to="/space" replace />} />

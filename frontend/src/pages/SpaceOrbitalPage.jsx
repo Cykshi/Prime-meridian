@@ -106,6 +106,14 @@ const ACTIVE_AMBER_PILL = {
   boxShadow: "inset 0 0 12px rgba(245, 158, 11, 0.12)",
 };
 
+function formatUtcTimeHms(date) {
+  const d = date || new Date();
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  const ss = String(d.getUTCSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss} UTC`;
+}
+
 function formatDatePillLabel(date, isLive) {
   const d = date || new Date();
   const str = d
@@ -116,7 +124,7 @@ function formatDatePillLabel(date, isLive) {
       timeZone: "UTC",
     })
     .toUpperCase();
-  return isLive ? `${str} · LIVE` : str;
+  return isLive ? `LIVE · ${formatUtcTimeHms(d)}` : `${str} UTC`;
 }
 
 function toInputDateString(date) {
@@ -127,6 +135,13 @@ function toInputDateString(date) {
   return `${y}-${m}-${day}`;
 }
 
+function parseUtcDateInput(isoDateStr) {
+  const parts = String(isoDateStr || "").split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [y, m, d] = parts;
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+}
+
 const SEARCH_DROPDOWN_SURFACE = {
   background: "rgba(8, 12, 22, 0.92)",
   backdropFilter: "blur(24px) saturate(150%)",
@@ -135,10 +150,11 @@ const SEARCH_DROPDOWN_SURFACE = {
   boxShadow: "0 24px 56px rgba(0, 0, 0, 0.72)",
 };
 
-const THROTTLE_OPTIONS = [
-  { id: "cruise", label: "CRUISE", mult: 1 },
-  { id: "fast", label: "FAST", mult: 2 },
-  { id: "warp", label: "WARP", mult: 4 },
+const TIME_SCALE_OPTIONS = [
+  { id: "live", label: "1×", live: true, daysPerSec: 1 / 86400, flightMult: 1, title: "True 1× real-time UTC" },
+  { id: "1d", label: "1d/s", live: false, daysPerSec: 1, flightMult: 1.5, title: "Time-lapse: 1 simulated day per second" },
+  { id: "15d", label: "15d/s", live: false, daysPerSec: 15, flightMult: 2.5, title: "Time-lapse: 15 simulated days per second" },
+  { id: "60d", label: "60d/s", live: false, daysPerSec: 60, flightMult: 4, title: "Time-lapse: 60 simulated days per second" },
 ];
 
 const QUICK_JUMP_LABELS = {
@@ -237,8 +253,9 @@ function SpaceOrbitalPage() {
   const dateTriggerRef = useRef(null);
   const [isMuted, setIsMuted] = useState(true);
 
-  // Historical Ephemeris Date Scrubber (null = LIVE real-time clock)
-  const [simDate, setSimDate] = useState(null);
+  // Exact LIVE 1x UTC clock + Historical Ephemeris Date Scrubber
+  const [isLive, setIsLive] = useState(true);
+  const [simDate, setSimDate] = useState(() => new Date());
   const [dateScrubberOpen, setDateScrubberOpen] = useState(false);
 
   // Directed Cinematic Mission Trajectory Replay telemetry state
@@ -288,7 +305,7 @@ function SpaceOrbitalPage() {
     etaSec: 0,
     progress: 1,
   });
-  const [throttleId, setThrottleId] = useState("cruise");
+  const [timeScaleId, setTimeScaleId] = useState("live");
   const [orbitPlaying, setOrbitPlaying] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
 
@@ -430,9 +447,9 @@ function SpaceOrbitalPage() {
       ...cometEntries,
       ...earthSatEntries,
     ];
-    if (!simDate) return allCombined;
+    if (isLive || !simDate) return allCombined;
     return allCombined.filter((obj) => isSpacecraftLaunchedAt(obj, simDate));
-  }, [earthCatalog.objects, neoCatalog.objects, simDate]);
+  }, [earthCatalog.objects, neoCatalog.objects, isLive, simDate]);
 
   const objectById = useMemo(
     () => new Map(allObjects.map((item) => [item.id, item])),
@@ -559,25 +576,80 @@ function SpaceOrbitalPage() {
     };
   }, [dateScrubberOpen]);
 
-  const handleSelectEphemerisDate = useCallback((nextDate, focusId = null) => {
-    setSimDate(nextDate);
-    setOrbitPlaying(!nextDate);
-    engineRef.current?.setSimulationDate(nextDate);
-    if (nextDate && selectedId && !isSpacecraftLaunchedAt(selectedId, nextDate)) {
-      setSelectedId(null);
-    }
-    if (focusId) {
-      engineRef.current?.flyTo(focusId);
-    }
-  }, [selectedId]);
+  // Sync simulated UTC date readout at 1 Hz (or ~3 Hz during time-lapse) without causing 60fps React churn
+  useEffect(() => {
+    const intervalMs = isLive ? 1000 : orbitPlaying ? 350 : 1200;
+    const timer = window.setInterval(() => {
+      const st = engineRef.current?.getSimState?.();
+      if (st?.date) {
+        setSimDate(st.date);
+      } else if (isLive) {
+        setSimDate(new Date());
+      }
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isLive, orbitPlaying]);
+
+  const handleSnapLiveNow = useCallback(() => {
+    setIsLive(true);
+    setTimeScaleId("live");
+    setOrbitPlaying(true);
+    setSimDate(new Date());
+    engineRef.current?.snapToLiveNow();
+    engineRef.current?.setThrottle(1);
+  }, []);
+
+  const handleSelectEphemerisDate = useCallback(
+    (nextDate, focusId = null) => {
+      if (!nextDate) {
+        handleSnapLiveNow();
+        return;
+      }
+      setIsLive(false);
+      setOrbitPlaying(false);
+      setSimDate(nextDate);
+      if (timeScaleId === "live") setTimeScaleId("15d");
+      engineRef.current?.setSimulationDate(nextDate);
+      if (selectedId && !isSpacecraftLaunchedAt(selectedId, nextDate)) {
+        setSelectedId(null);
+      }
+      if (focusId) {
+        engineRef.current?.flyTo(focusId);
+      }
+    },
+    [handleSnapLiveNow, selectedId, timeScaleId]
+  );
+
+  const handleTimeScaleChange = useCallback(
+    (opt) => {
+      if (opt.live) {
+        handleSnapLiveNow();
+        return;
+      }
+      setIsLive(false);
+      setTimeScaleId(opt.id);
+      setOrbitPlaying(true);
+      engineRef.current?.setTimeScaleMode(opt.daysPerSec, { live: false });
+      engineRef.current?.setThrottle(opt.flightMult);
+    },
+    [handleSnapLiveNow]
+  );
 
   const handleToggleOrbitPlay = useCallback(() => {
     setOrbitPlaying((prev) => {
       const next = !prev;
+      if (!next) {
+        setIsLive(false);
+      } else if (timeScaleId === "live") {
+        setIsLive(false);
+        setTimeScaleId("15d");
+        engineRef.current?.setTimeScaleMode(15, { live: false });
+        return true;
+      }
       engineRef.current?.setOrbitPlaying(next);
       return next;
     });
-  }, []);
+  }, [timeScaleId]);
 
   const handleStartMissionReplay = useCallback((obj) => {
     if (!obj) return;
@@ -811,11 +883,6 @@ function SpaceOrbitalPage() {
       stopContinuousZoom();
     };
   }, [stopContinuousZoom, globalSearchOpen, dateScrubberOpen, isTargetFocused, handleZoomOverview]);
-
-  const handleThrottleChange = useCallback((option) => {
-    setThrottleId(option.id);
-    engineRef.current?.setThrottle(option.mult);
-  }, []);
 
   const handleToggleLayer = useCallback((layerId) => {
     setLayers((prev) => ({ ...prev, [layerId]: !prev[layerId] }));
@@ -1383,23 +1450,28 @@ function SpaceOrbitalPage() {
             className="pointer-events-auto w-full max-w-lg rounded-2xl p-3.5 text-xs shadow-2xl"
           >
             <div className="mb-2.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Calendar size={13} className="text-sky-300" />
-                <span className="font-mono text-[10px] font-semibold tracking-[0.14em] text-slate-200 uppercase">
+              <div className="flex min-w-0 items-center gap-2">
+                <Calendar size={13} className="shrink-0 text-sky-300" />
+                <span className="truncate font-mono text-[10px] font-semibold tracking-[0.14em] text-slate-200 uppercase">
                   Historical Ephemeris Scrubber (1950 – 2100)
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => handleSelectEphemerisDate(null)}
-                  className={`cursor-pointer rounded-lg border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider uppercase transition-colors ${
-                    !simDate
-                      ? "border-emerald-400/45 bg-emerald-500/20 text-emerald-200"
-                      : "border-white/12 bg-white/[0.06] text-slate-200 hover:border-emerald-400/50 hover:bg-emerald-500/15 hover:text-emerald-100"
+                  onClick={handleSnapLiveNow}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider uppercase transition-colors ${
+                    isLive
+                      ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.22)]"
+                      : "border-white/15 bg-white/[0.04] text-slate-300 hover:border-emerald-400/50 hover:bg-emerald-500/15 hover:text-emerald-100"
                   }`}
                 >
-                  LIVE NOW
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isLive ? "animate-pulse bg-emerald-400" : "bg-slate-500"
+                    }`}
+                  />
+                  <span>LIVE NOW</span>
                 </button>
                 <button
                   type="button"
@@ -1412,23 +1484,47 @@ function SpaceOrbitalPage() {
               </div>
             </div>
 
-            {/* Native Date Input + Year Slider */}
-            <div className="mb-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-white/10 bg-black/35 px-3 py-2">
-              <input
-                type="date"
-                min="1950-01-01"
-                max="2100-12-31"
-                value={toInputDateString(simDate || new Date())}
-                onChange={(e) => {
-                  if (!e.target.value) return;
-                  const parsed = new Date(`${e.target.value}T12:00:00Z`);
-                  if (Number.isFinite(parsed.getTime())) {
-                    handleSelectEphemerisDate(parsed);
-                  }
-                }}
-                aria-label="Select ephemeris date"
-                className="cursor-pointer rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] font-semibold text-white focus:border-sky-400/60 focus:outline-none"
-              />
+            {/* Live Status Header Strip */}
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5">
+              {isLive ? (
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  <span>LIVE · 1× REAL TIME</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wider text-amber-200">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                  <span>
+                    {orbitPlaying
+                      ? `TIME-LAPSE · ${TIME_SCALE_OPTIONS.find((o) => o.id === timeScaleId)?.label || "15d/s"}`
+                      : "PAUSED · CUSTOM EPOCH"}
+                  </span>
+                </span>
+              )}
+              <span className="font-mono text-[10.5px] font-semibold tabular-nums text-slate-200">
+                {formatUtcTimeHms(simDate)}
+              </span>
+            </div>
+
+            {/* Native Date Input (explicit UTC) + Year Slider */}
+            <div className="mb-2.5 flex flex-wrap items-center gap-2.5 rounded-xl border border-white/10 bg-black/35 px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  min="1950-01-01"
+                  max="2100-12-31"
+                  value={toInputDateString(simDate)}
+                  onChange={(e) => {
+                    const parsed = parseUtcDateInput(e.target.value);
+                    if (parsed) handleSelectEphemerisDate(parsed);
+                  }}
+                  aria-label="Select ephemeris UTC date"
+                  className="cursor-pointer rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] font-semibold text-white focus:border-sky-400/60 focus:outline-none"
+                />
+                <span className="rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-300">
+                  UTC
+                </span>
+              </div>
               <div className="flex min-w-[140px] flex-1 items-center gap-2">
                 <span className="font-mono text-[9.5px] text-slate-400">1950</span>
                 <input
@@ -1451,6 +1547,16 @@ function SpaceOrbitalPage() {
               </div>
             </div>
 
+            {isLive && (
+              <p className="mb-2.5 text-[10.5px] leading-snug text-slate-400">
+                True 1× speed — Earth travels ~29.8 km/s (~1°/day), so motion is subtle at system
+                scale. Pick <strong className="font-medium text-slate-200">1d/s</strong>,{" "}
+                <strong className="font-medium text-slate-200">15d/s</strong>, or{" "}
+                <strong className="font-medium text-slate-200">60d/s</strong> below to animate
+                orbits visibly.
+              </p>
+            )}
+
             {/* Quick Historical Preset Chips */}
             <p className="mb-1.5 font-mono text-[9px] tracking-[0.12em] text-slate-400 uppercase">
               Historical &amp; Future Ephemeris Benchmarks
@@ -1459,6 +1565,7 @@ function SpaceOrbitalPage() {
               {EPHEMERIS_PRESETS.map((preset) => {
                 const presetDate = new Date(preset.iso);
                 const isSelected =
+                  !isLive &&
                   simDate &&
                   toInputDateString(simDate) === toInputDateString(presetDate);
                 return (
@@ -1591,7 +1698,7 @@ function SpaceOrbitalPage() {
               </button>
             </div>
 
-            {/* Orbital Play/Pause + Speed Selector: CRUISE / FAST / WARP */}
+            {/* Orbital Play/Pause + Time-Scale Selector: 1× LIVE / 1d/s / 15d/s / 60d/s */}
             <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-white/[0.08] bg-black/35 p-0.5">
               <button
                 type="button"
@@ -1607,17 +1714,26 @@ function SpaceOrbitalPage() {
               >
                 {orbitPlaying ? <Pause size={11} /> : <Play size={11} />}
               </button>
-              {THROTTLE_OPTIONS.map((opt) => {
-                const active = throttleId === opt.id;
+              {TIME_SCALE_OPTIONS.map((opt) => {
+                const active = opt.live ? isLive : !isLive && timeScaleId === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => handleThrottleChange(opt)}
-                    style={active ? ACTIVE_PILL : undefined}
+                    onClick={() => handleTimeScaleChange(opt)}
+                    title={opt.title}
+                    style={
+                      active
+                        ? opt.live
+                          ? ACTIVE_HZ_PILL
+                          : ACTIVE_PILL
+                        : undefined
+                    }
                     className={`cursor-pointer rounded-lg border px-2 py-1 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
                       active
-                        ? "text-sky-100"
+                        ? opt.live
+                          ? "text-emerald-100"
+                          : "text-sky-100"
                         : "border-transparent text-slate-400 hover:text-white"
                     }`}
                   >
@@ -1632,27 +1748,26 @@ function SpaceOrbitalPage() {
               type="button"
               onClick={() => setDateScrubberOpen((v) => !v)}
               aria-expanded={dateScrubberOpen}
-              title="Open Historical Ephemeris Date Scrubber (1950–2100)"
+              title="Open Historical Ephemeris Date Scrubber (1950–2100 UTC)"
               style={
-                simDate
+                !isLive
                   ? ACTIVE_AMBER_PILL
                   : dateScrubberOpen
                     ? ACTIVE_PILL
-                    : undefined
+                    : ACTIVE_HZ_PILL
               }
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
-                simDate
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider tabular-nums transition-colors ${
+                !isLive
                   ? "text-amber-100"
-                  : dateScrubberOpen
-                    ? "text-sky-100"
-                    : "border-white/[0.08] bg-white/[0.04] text-slate-200 hover:border-sky-400/35 hover:bg-sky-500/15 hover:text-sky-100"
+                  : "text-emerald-100"
               }`}
             >
-              <Calendar
-                size={12}
-                className={simDate ? "text-amber-300" : "text-sky-300"}
-              />
-              <span>{formatDatePillLabel(simDate, !simDate)}</span>
+              {isLive ? (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+              ) : (
+                <Calendar size={12} className="text-amber-300" />
+              )}
+              <span>{formatDatePillLabel(simDate, isLive)}</span>
             </button>
 
             <button

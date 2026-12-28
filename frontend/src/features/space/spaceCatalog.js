@@ -11,10 +11,12 @@ import {
   visVivaElliptical,
 } from "../../physics/physicsConstants.js";
 import {
+  HALLEY_COMET_ELEMENTS,
   J2000_JD,
   SOLAR_SYSTEM_ELEMENTS,
   dateToJulianDate,
   evalKeplerOrbitInto,
+  getLiveJD,
   wrap2Pi,
 } from "../../utils/keplerOrbit.js";
 
@@ -1724,9 +1726,13 @@ export function updateSolarSystemPositionsInPlace(positions, simJD, visualTimeSe
 /**
  * Compute heliocentric & local moon positions for all bodies at a Date (or Julian Date).
  */
-export function computeSolarSystemPositions(dateOrJd = new Date()) {
+export function computeSolarSystemPositions(dateOrJd = null) {
   const simJD =
-    typeof dateOrJd === "number" ? dateOrJd : dateToJulianDate(dateOrJd);
+    typeof dateOrJd === "number"
+      ? dateOrJd
+      : dateOrJd instanceof Date
+        ? dateToJulianDate(dateOrJd)
+        : getLiveJD();
   return updateSolarSystemPositionsInPlace(new Map(), simJD, 0);
 }
 
@@ -2182,14 +2188,14 @@ export const ACTIVE_COMETS = [
     agency: "Outer Solar System · Kuiper/Scattered",
     semiMajorAu: 2.35,
     eccentricity: 0.56,
-    realSemiMajorAu: 17.834,
-    realEccentricity: 0.96714,
+    realSemiMajorAu: HALLEY_COMET_ELEMENTS.aAU,
+    realEccentricity: HALLEY_COMET_ELEMENTS.e,
     inclinationDeg: 18.0,
     raanDeg: 58.4,
     phase0: 0.65,
     periodSec: 250,
     perihelionDateIso: "2061-07-28T00:00:00Z",
-    orbitalPeriodYears: 75.32,
+    orbitalPeriodYears: HALLEY_COMET_ELEMENTS.periodDays / 365.256363,
     orbitalVelocityKms: 41.8,
     color: "#7dd3fc",
     description:
@@ -2269,6 +2275,16 @@ export function computeCometTrueAnomalyAtDate(cometCfg, date, driftRad = 0) {
  * for any comet at a given Date using its real orbital elements (zero scene-unit contamination!).
  */
 export function computeCometPhysicalStateAtDate(cometCfg, date) {
+  if (cometCfg?.id === "comet-1p-halley") {
+    const jd = date instanceof Date ? dateToJulianDate(date) : getLiveJD();
+    const out = {};
+    evalKeplerOrbitInto(HALLEY_COMET_ELEMENTS, jd, (r) => r, out);
+    return {
+      distSunAu: out.rAU,
+      au: [out.xAu, out.yAu, out.zAu],
+      velocityKms: Number(out.velocityKms.toFixed(2)),
+    };
+  }
   const periMs = Date.parse(cometCfg.perihelionDateIso || "2061-07-28T00:00:00Z");
   const periodMs = (cometCfg.orbitalPeriodYears || 75.32) * 365.25 * 86400000;
   const aAu = cometCfg.realSemiMajorAu || cometCfg.semiMajorAu || 2.0;
