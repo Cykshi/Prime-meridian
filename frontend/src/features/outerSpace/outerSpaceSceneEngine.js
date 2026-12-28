@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -27,7 +28,7 @@ import { createSolMiniSystem } from "./solMiniSystem.js";
 
 export const OUTER_SPACE_ENGINE_REV = Date.now();
 
-const GLOBAL_MAX_DISTANCE = 32000;
+const GLOBAL_MAX_DISTANCE = 42000;
 
 function createRng(seedInit) {
   let s = seedInit >>> 0;
@@ -106,7 +107,8 @@ export function createOuterSpaceEngine(container, callbacks) {
 
   const width = Math.max(1, container.clientWidth);
   const height = Math.max(1, container.clientHeight);
-  const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 220000);
+  // Generous near/far planes prevent close-up mini-system clipping AND far deep-field +10 Gyr clipping
+  const camera = new THREE.PerspectiveCamera(46, width / height, 0.2, 380000);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -595,27 +597,68 @@ export function createOuterSpaceEngine(container, callbacks) {
   selectionShadowHalo.renderOrder = 25;
   scene.add(selectionShadowHalo);
 
-  // === 4. CAMERA, FLIGHT & PROPORTIONAL ZOOM CONTROLLER ===
+  // === 4. NATIVE ORBITCONTROLS (ZOOM-TO-CURSOR, SCREEN-SPACE PANNING) + DELTA-ONLY TRACKING ===
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.075;
+  controls.enableRotate = true;
+  controls.enableZoom = true;
+  controls.enablePan = true;
+  controls.screenSpacePanning = true;
+  if ("zoomToCursor" in controls) {
+    controls.zoomToCursor = true;
+  }
+  controls.minDistance = 1.6;
+  controls.maxDistance = GLOBAL_MAX_DISTANCE;
+  controls.rotateSpeed = 0.72;
+  controls.zoomSpeed = 1.05;
+  controls.panSpeed = 0.95;
+
+  // Initial Milky Way 3/4 overview (user-owned target immediately after mount)
+  controls.target.set(0, 0, 0);
+  camera.position.set(
+    Math.sin(0.42) * Math.cos(0.56) * 1320,
+    Math.sin(0.56) * 1320,
+    Math.cos(0.42) * Math.cos(0.56) * 1320
+  );
+  controls.update();
+
   let currentFocusId = "milky-way";
+  let trackedId = null;
   let selectedId = null;
   let hoveredId = null;
   let throttleMultiplier = 1.0;
   let isTrackingPaused = false;
   let continuousZoomDir = 0;
-  let lastTrackedFocusId = "milky-way";
-  const prevFocusWorldPos = new THREE.Vector3(0, 0, 0);
+  let hasPrevTrackedPos = false;
+  const prevTrackedPos = new THREE.Vector3(0, 0, 0);
+  const tmpDeltaVec = new THREE.Vector3();
+  const tmpCamOffset = new THREE.Vector3();
+  const tmpDestTarget = new THREE.Vector3();
+  const tmpEndOffset = new THREE.Vector3();
+  const tmpEndCamPos = new THREE.Vector3();
 
-  const orbitState = {
-    yaw: 0.42,
-    pitch: 0.56,
-    distance: 1320,
-    targetYaw: 0.42,
-    targetPitch: 0.56,
-    targetDistance: 1320,
-  };
-  const lookAtPoint = new THREE.Vector3(0, 0, 0);
   let flight = null;
   let lastHudEmitMs = 0;
+
+  // Cancel any active fly-to immediately on pointer/wheel/pan input so controls NEVER fight the user
+  const handleControlsStart = () => {
+    if (flight) {
+      const destName = flight.destName;
+      flight = null;
+      onFlightUpdate?.({
+        inFlight: false,
+        originName: "",
+        destName,
+        destId: currentFocusId,
+        speedLyPerSec: 0,
+        remainingLy: 0,
+        etaSec: 0,
+        progress: 1,
+      });
+    }
+  };
+  controls.addEventListener("start", handleControlsStart);
   let lastBhEmitMs = 0;
   let wasNearBlackHole = false;
 
@@ -962,17 +1005,19 @@ export function createOuterSpaceEngine(container, callbacks) {
     const totalLy = computeCosmicDistanceLy(origin.obj, dest.obj);
 
     const startCamPos = camera.position.clone();
-    const startLookAt = lookAtPoint.clone();
+    const startLookAt = controls.target.clone();
 
     // Front / sunlit 3/4 ideal framing angle
     let arriveYaw = 0.46;
     let arrivePitch = dest.obj.kind === "milky-way" ? 0.58 : 0.24;
     let arriveDist = dest.obj.viewDistance || dest.obj.sceneRadius * 4.0;
+    let targetRightShift = 0;
     if (dest.obj.id === "solar-system") {
-      // Elevated ~34 deg in-place overview framing the entire 120 AU Heliosphere cleanly inside the live Milky Way
+      // Elevated ~34 deg in-place overview framing the entire Heliosphere mist cleanly beside the right drawer
       arriveYaw = 0.52;
       arrivePitch = 0.59;
       arriveDist = Math.max(68, solMiniSystem.outerRadius * 2.15);
+      targetRightShift = 7.2;
     } else if (dest.obj.orbitRadius && dest.parentPos) {
       // Sunlit 3/4 side facing host star!
       const toHost = dest.parentPos.clone().sub(dest.worldPos).normalize();
@@ -990,10 +1035,10 @@ export function createOuterSpaceEngine(container, callbacks) {
 
     const baseDurationSec =
       sceneDist < 30
-        ? 2.0
+        ? 1.6
         : sceneDist < 220
-          ? 3.4
-          : Math.min(6.2, 4.2 + Math.log10(sceneDist) * 0.6);
+          ? 2.8
+          : Math.min(5.2, 3.6 + Math.log10(sceneDist) * 0.55);
 
     flight = {
       originName: origin.obj.name,
@@ -1005,10 +1050,13 @@ export function createOuterSpaceEngine(container, callbacks) {
       arriveYaw,
       arrivePitch,
       arriveDist,
+      targetRightShift,
       totalLy,
       baseDurationSec,
       progress: 0,
     };
+    trackedId = dest.obj.id;
+    hasPrevTrackedPos = false;
     isTrackingPaused = false;
 
     onFlightUpdate?.({
@@ -1076,10 +1124,12 @@ export function createOuterSpaceEngine(container, callbacks) {
     const totalLy = alreadyInSystem ? 0 : computeCosmicDistanceLy(origin.obj, dest.obj);
 
     const startCamPos = camera.position.clone();
-    const startLookAt = lookAtPoint.clone();
+    const startLookAt = controls.target.clone();
 
     // Angled ~32 deg system overview framing outermost planet orbit + full Green Belt cleanly
-    const arriveYaw = alreadyInSystem ? orbitState.yaw + 0.14 : 0.46;
+    const curOff = camera.position.clone().sub(controls.target);
+    const curYaw = Math.atan2(curOff.x, curOff.z);
+    const arriveYaw = alreadyInSystem ? curYaw + 0.14 : 0.46;
     const arrivePitch = 0.56; // ~32 deg elevation (within 28-35 deg sweet spot)
     const arriveDist = computeSystemOverviewDistance(hostId);
 
@@ -1090,12 +1140,12 @@ export function createOuterSpaceEngine(container, callbacks) {
       : Math.min(320, Math.max(8, sceneDist * 0.14));
 
     const baseDurationSec = alreadyInSystem
-      ? 1.45
+      ? 1.4
       : sceneDist < 30
-        ? 2.0
+        ? 1.8
         : sceneDist < 220
-          ? 3.2
-          : Math.min(5.6, 4.0 + Math.log10(sceneDist) * 0.55);
+          ? 2.8
+          : Math.min(5.0, 3.6 + Math.log10(sceneDist) * 0.5);
 
     flight = {
       originName: origin.obj.name,
@@ -1107,10 +1157,13 @@ export function createOuterSpaceEngine(container, callbacks) {
       arriveYaw,
       arrivePitch,
       arriveDist,
+      targetRightShift: 0,
       totalLy,
       baseDurationSec,
       progress: 0,
     };
+    trackedId = dest.obj.id;
+    hasPrevTrackedPos = false;
     isTrackingPaused = false;
 
     onFlightUpdate?.({
@@ -1130,12 +1183,29 @@ export function createOuterSpaceEngine(container, callbacks) {
     isolatedStarSystemHostId = null;
     clearDynamicStarSystem();
     syncSceneIsolationVisibility();
-    flight = null;
     currentFocusId = "milky-way";
-    orbitState.targetYaw = 0.42;
-    orbitState.targetPitch = 0.56;
-    orbitState.targetDistance = 1320;
-    isTrackingPaused = false;
+    trackedId = null;
+    hasPrevTrackedPos = false;
+    const startCamPos = camera.position.clone();
+    const startLookAt = controls.target.clone();
+    const destPos = new THREE.Vector3(0, 0, 0);
+    const midPoint = startCamPos.clone().lerp(destPos, 0.45);
+    midPoint.y += 180;
+    flight = {
+      originName: "Star System",
+      destId: "milky-way",
+      destName: "Milky Way",
+      startCamPos,
+      midPoint,
+      startLookAt,
+      arriveYaw: 0.42,
+      arrivePitch: 0.56,
+      arriveDist: 1320,
+      targetRightShift: 0,
+      totalLy: 0,
+      baseDurationSec: 1.5,
+      progress: 0,
+    };
     onFlightUpdate?.({
       inFlight: false,
       originName: "",
@@ -1152,12 +1222,28 @@ export function createOuterSpaceEngine(container, callbacks) {
     isolatedStarSystemHostId = null;
     clearDynamicStarSystem();
     syncSceneIsolationVisibility();
-    flight = null;
     currentFocusId = "milky-way";
-    orbitState.targetYaw = 0.48;
-    orbitState.targetPitch = 0.52;
-    orbitState.targetDistance = 4200;
-    isTrackingPaused = false;
+    trackedId = null;
+    hasPrevTrackedPos = false;
+    const startCamPos = camera.position.clone();
+    const startLookAt = controls.target.clone();
+    const midPoint = startCamPos.clone().lerp(new THREE.Vector3(0, 0, 0), 0.45);
+    midPoint.y += 320;
+    flight = {
+      originName: "Outer Space",
+      destId: "milky-way",
+      destName: "Local Universe",
+      startCamPos,
+      midPoint,
+      startLookAt,
+      arriveYaw: 0.48,
+      arrivePitch: 0.52,
+      arriveDist: 3800,
+      targetRightShift: 0,
+      totalLy: 0,
+      baseDurationSec: 1.7,
+      progress: 0,
+    };
     onFlightUpdate?.({
       inFlight: false,
       originName: "",
@@ -1184,11 +1270,13 @@ export function createOuterSpaceEngine(container, callbacks) {
         progress: 1,
       });
     }
-    const minD = getMinDistanceFor(currentFocusId);
-    orbitState.targetDistance = Math.max(
-      minD,
-      Math.min(GLOBAL_MAX_DISTANCE, orbitState.targetDistance * factor)
-    );
+    tmpCamOffset.copy(camera.position).sub(controls.target);
+    const curDist = Math.max(0.1, tmpCamOffset.length());
+    const minD = Math.min(controls.minDistance, getMinDistanceFor(currentFocusId));
+    const nextDist = Math.max(minD, Math.min(GLOBAL_MAX_DISTANCE, curDist * factor));
+    tmpCamOffset.multiplyScalar(nextDist / curDist);
+    camera.position.copy(controls.target).add(tmpCamOffset);
+    controls.update();
   }
 
   function setContinuousZoom(dir) {
@@ -1325,7 +1413,6 @@ export function createOuterSpaceEngine(container, callbacks) {
     lastX = e.clientX;
     lastY = e.clientY;
     totalMove = 0;
-    domEl.setPointerCapture?.(e.pointerId);
     domEl.style.cursor = "grabbing";
   };
 
@@ -1336,19 +1423,11 @@ export function createOuterSpaceEngine(container, callbacks) {
       lastX = e.clientX;
       lastY = e.clientY;
       totalMove += Math.hypot(dx, dy);
-
-      if (!flight) {
-        orbitState.targetYaw -= dx * 0.0055;
-        orbitState.targetPitch = Math.max(
-          -1.42,
-          Math.min(1.42, orbitState.targetPitch + dy * 0.0055)
-        );
-      }
       return;
     }
 
     const now = performance.now();
-    if (now - lastHoverCheck < 60) return;
+    if (now - lastHoverCheck < 75) return;
     lastHoverCheck = now;
     const hitId = pickAtClient(e.clientX, e.clientY);
     if (hitId !== hoveredId) {
@@ -1366,6 +1445,8 @@ export function createOuterSpaceEngine(container, callbacks) {
       const hitId = pickAtClient(e.clientX, e.clientY);
       if (hitId) {
         selectedId = hitId;
+        trackedId = hitId;
+        hasPrevTrackedPos = false;
         onSelectObject?.(hitId);
       } else {
         onEmptyClick?.();
@@ -1373,16 +1454,14 @@ export function createOuterSpaceEngine(container, callbacks) {
     }
   };
 
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const normDelta =
-      e.deltaMode === 1
-        ? e.deltaY * 28
-        : e.deltaMode === 2
-          ? e.deltaY * 420
-          : e.deltaY;
-    const step = THREE.MathUtils.clamp(Math.abs(normDelta) * 0.0022, 0.05, 0.32);
-    applyZoomFactor(Math.exp(Math.sign(normDelta) * step * 1.25));
+  // Double-clicking any 3D object flies controls.target smoothly to that object's live position & scale
+  const handleDoubleClick = (e) => {
+    const hitId = pickAtClient(e.clientX, e.clientY);
+    if (hitId) {
+      selectedId = hitId;
+      onSelectObject?.(hitId);
+      flyTo(hitId);
+    }
   };
 
   const handleResize = () => {
@@ -1403,14 +1482,13 @@ export function createOuterSpaceEngine(container, callbacks) {
   window.addEventListener("pointermove", handlePointerMove);
   window.addEventListener("pointerup", handlePointerUp);
   window.addEventListener("pointercancel", handlePointerUp);
-  domEl.addEventListener("wheel", handleWheel, { passive: false });
+  domEl.addEventListener("dblclick", handleDoubleClick);
   window.addEventListener("resize", handleResize);
 
   // === 6. MAIN 60FPS ANIMATION LOOP ===
   let rafId = null;
   let lastFrameMs = performance.now();
   let elapsedSec = 0;
-  let currentSolShift = 0;
   const tmpCamLocal = new THREE.Vector3();
 
   const loop = (nowMs) => {
@@ -1567,11 +1645,11 @@ export function createOuterSpaceEngine(container, callbacks) {
       }
     }
 
-    // 6. Camera flight OR delta-tracked orbital control
+    // 6. Camera flight OR user-owned OrbitControls + pure delta-only tracking
     let streakStrength = 0;
 
     if (flight) {
-      const duration = Math.max(0.7, flight.baseDurationSec / throttleMultiplier);
+      const duration = Math.max(0.65, flight.baseDurationSec / throttleMultiplier);
       flight.progress = Math.min(1, flight.progress + dtSec / duration);
       const u = flight.progress;
       const ease = u * u * u * (u * (u * 6 - 15) + 10);
@@ -1582,28 +1660,33 @@ export function createOuterSpaceEngine(container, callbacks) {
 
       const destEntry = objectRegistry.get(flight.destId);
       const destCenter = destEntry ? destEntry.worldPos : flight.startLookAt;
-      const endOffset = new THREE.Vector3(
+      const shiftAmt = flight.targetRightShift || 0;
+      const shiftX = Math.cos(flight.arriveYaw) * shiftAmt;
+      const shiftZ = -Math.sin(flight.arriveYaw) * shiftAmt;
+      tmpDestTarget.set(destCenter.x + shiftX, destCenter.y, destCenter.z + shiftZ);
+
+      tmpEndOffset.set(
         Math.sin(flight.arriveYaw) * Math.cos(flight.arrivePitch) * flight.arriveDist,
         Math.sin(flight.arrivePitch) * flight.arriveDist,
         Math.cos(flight.arriveYaw) * Math.cos(flight.arrivePitch) * flight.arriveDist
       );
-      const endCamPos = destCenter.clone().add(endOffset);
+      tmpEndCamPos.copy(tmpDestTarget).add(tmpEndOffset);
 
       const inv = 1 - ease;
       camera.position.set(
         inv * inv * flight.startCamPos.x +
           2 * inv * ease * flight.midPoint.x +
-          ease * ease * endCamPos.x,
+          ease * ease * tmpEndCamPos.x,
         inv * inv * flight.startCamPos.y +
           2 * inv * ease * flight.midPoint.y +
-          ease * ease * endCamPos.y,
+          ease * ease * tmpEndCamPos.y,
         inv * inv * flight.startCamPos.z +
           2 * inv * ease * flight.midPoint.z +
-          ease * ease * endCamPos.z
+          ease * ease * tmpEndCamPos.z
       );
 
-      lookAtPoint.lerpVectors(flight.startLookAt, destCenter, Math.min(1, ease * 1.15));
-      camera.lookAt(lookAtPoint);
+      controls.target.lerpVectors(flight.startLookAt, tmpDestTarget, Math.min(1, ease * 1.12));
+      camera.lookAt(controls.target);
 
       streakStrength = Math.min(1, velBell / 1.45);
       const streakLen = 0.8 + streakStrength * 10.5;
@@ -1638,73 +1721,56 @@ export function createOuterSpaceEngine(container, callbacks) {
 
       if (flight.progress >= 1) {
         currentFocusId = flight.destId;
-        lastTrackedFocusId = flight.destId;
-        if (destEntry) prevFocusWorldPos.copy(destEntry.worldPos);
-        orbitState.yaw = flight.arriveYaw;
-        orbitState.targetYaw = flight.arriveYaw;
-        orbitState.pitch = flight.arrivePitch;
-        orbitState.targetPitch = flight.arrivePitch;
-        orbitState.distance = flight.arriveDist;
-        orbitState.targetDistance = flight.arriveDist;
+        trackedId = flight.destId === "milky-way" ? null : flight.destId;
+        if (destEntry && trackedId) {
+          prevTrackedPos.copy(destEntry.worldPos);
+          hasPrevTrackedPos = true;
+        } else {
+          hasPrevTrackedPos = false;
+        }
         const arrivedId = flight.destId;
         flight = null;
+        controls.update();
         onArrival?.(arrivedId);
       }
     } else {
-      if (continuousZoomDir !== 0) {
-        const minD = getMinDistanceFor(currentFocusId);
-        orbitState.targetDistance = Math.max(
-          minD,
-          Math.min(
-            GLOBAL_MAX_DISTANCE,
-            orbitState.targetDistance * Math.exp(continuousZoomDir * dtSec * 1.55)
-          )
-        );
-      }
-
-      if (!isDragging && !isTrackingPaused) {
-        orbitState.targetYaw += 0.012 * dtSec;
-      }
-
-      const damp = Math.min(1, dtSec * 8.5);
-      orbitState.yaw += (orbitState.targetYaw - orbitState.yaw) * damp;
-      orbitState.pitch += (orbitState.targetPitch - orbitState.pitch) * damp;
-      orbitState.distance += (orbitState.targetDistance - orbitState.distance) * damp;
-
-      const focusEntry = objectRegistry.get(currentFocusId);
-      if (focusEntry) {
-        if (lastTrackedFocusId === currentFocusId) {
-          lookAtPoint.x += focusEntry.worldPos.x - prevFocusWorldPos.x;
-          lookAtPoint.y += focusEntry.worldPos.y - prevFocusWorldPos.y;
-          lookAtPoint.z += focusEntry.worldPos.z - prevFocusWorldPos.z;
-          lookAtPoint.lerp(focusEntry.worldPos, Math.min(1, dtSec * 8));
-        } else {
-          lastTrackedFocusId = currentFocusId;
-          lookAtPoint.lerp(focusEntry.worldPos, Math.min(1, dtSec * 10));
+      // Pure delta-only tracking when Track is ON: moves camera & target strictly by anchor displacement
+      // so user panning and zoom-to-cursor offsets are NEVER overwritten or snapped back!
+      if (!isTrackingPaused && trackedId) {
+        const trackedEntry = objectRegistry.get(trackedId);
+        if (trackedEntry) {
+          if (hasPrevTrackedPos) {
+            tmpDeltaVec.copy(trackedEntry.worldPos).sub(prevTrackedPos);
+            if (tmpDeltaVec.lengthSq() > 1e-10) {
+              camera.position.add(tmpDeltaVec);
+              controls.target.add(tmpDeltaVec);
+            }
+          }
+          prevTrackedPos.copy(trackedEntry.worldPos);
+          hasPrevTrackedPos = true;
         }
-        prevFocusWorldPos.copy(focusEntry.worldPos);
       }
 
-      const ox = Math.sin(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
-      const oy = Math.sin(orbitState.pitch) * orbitState.distance;
-      const oz = Math.cos(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
-      // Smoothly offset Sol orrery slightly left-of-center when zoomed in so the full Heliosphere sits cleanly beside the right drawer,
-      // easing smoothly back to 0 as the user zooms back out into the Milky Way
-      const solFocusFade =
-        currentFocusId === "solar-system" && isolatedStarSystemHostId === null
-          ? THREE.MathUtils.clamp(1 - (orbitState.distance - 105) / 85, 0, 1)
-          : 0;
-      const targetSolShift =
-        THREE.MathUtils.clamp(orbitState.distance * 0.11, 0, 8.2) * solFocusFade;
-      currentSolShift += (targetSolShift - currentSolShift) * Math.min(1, dtSec * 4.5);
-      const rShiftX = Math.cos(orbitState.yaw) * currentSolShift;
-      const rShiftZ = -Math.sin(orbitState.yaw) * currentSolShift;
-      camera.position.set(
-        lookAtPoint.x + ox + rShiftX,
-        lookAtPoint.y + oy,
-        lookAtPoint.z + oz + rShiftZ
-      );
-      camera.lookAt(lookAtPoint.x + rShiftX, lookAtPoint.y, lookAtPoint.z + rShiftZ);
+      // Smooth press-and-hold zoom (+ / - dock buttons) along camera-to-target vector
+      if (continuousZoomDir !== 0) {
+        tmpCamOffset.copy(camera.position).sub(controls.target);
+        const curD = Math.max(0.1, tmpCamOffset.length());
+        const nextD = Math.max(
+          controls.minDistance,
+          Math.min(GLOBAL_MAX_DISTANCE, curD * Math.exp(continuousZoomDir * dtSec * 1.55))
+        );
+        tmpCamOffset.multiplyScalar(nextD / curD);
+        camera.position.copy(controls.target).add(tmpCamOffset);
+      }
+
+      // Dynamic distance-scaled zoomSpeed & panSpeed: fine control inside mini Solar System/nebulae, brisk at galactic scale
+      const camTargetDist = camera.position.distanceTo(controls.target);
+      const logScale = THREE.MathUtils.clamp((Math.log10(Math.max(2, camTargetDist)) - 1.0) / 3.0, 0, 1);
+      controls.zoomSpeed = THREE.MathUtils.lerp(0.68, 1.65, logScale);
+      controls.panSpeed = THREE.MathUtils.lerp(0.70, 1.38, logScale);
+      controls.minDistance = isolatedStarSystemHostId !== null ? 1.5 : 1.8;
+
+      controls.update();
     }
 
     // Update permanently mounted 6-layer Sol mini Solar System orrery (distance-aware LOD + 1x/2x/4x speed sync)
@@ -1919,6 +1985,15 @@ export function createOuterSpaceEngine(container, callbacks) {
     },
     setTrackingPaused: (paused) => {
       isTrackingPaused = Boolean(paused);
+      if (!isTrackingPaused && trackedId) {
+        const te = objectRegistry.get(trackedId);
+        if (te) {
+          prevTrackedPos.copy(te.worldPos);
+          hasPrevTrackedPos = true;
+        }
+      } else if (isTrackingPaused) {
+        hasPrevTrackedPos = false;
+      }
     },
     setCosmicDeltaYears,
     setLayerVisibility,
@@ -1941,11 +2016,13 @@ export function createOuterSpaceEngine(container, callbacks) {
         le.tex.dispose();
         le.mat.dispose();
       }
+      controls.removeEventListener("start", handleControlsStart);
+      controls.dispose();
       domEl.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerUp);
-      domEl.removeEventListener("wheel", handleWheel);
+      domEl.removeEventListener("dblclick", handleDoubleClick);
       window.removeEventListener("resize", handleResize);
       for (const tex of loadedTextures) {
         tex.dispose();

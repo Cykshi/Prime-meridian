@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createInterstellarHeliosphereMist } from "./heliosphereMist.js";
 
 const DEG2RAD = Math.PI / 180;
 
@@ -539,49 +540,54 @@ export function createRealMilkyWayBackdrop(milkyWayTexture, circularStarTex) {
       color: new THREE.Color("#cfd8e6"),
     })
   );
-  skySphere.rotation.set(58 * DEG2RAD, 16 * DEG2RAD, 22 * DEG2RAD);
+  // Authentic ~60.2 deg galactic tilt relative to the Solar System ecliptic plane
+  skySphere.rotation.set(60.2 * DEG2RAD, 16 * DEG2RAD, 22 * DEG2RAD);
   group.add(skySphere);
 
-  // Subtle circular pinpoint foreground star layer for crisp 3D depth parallax (zero square pixels!)
+  // Multi-layer 3D parallax starfield (midground + far shells) for unmistakable foreground/background depth while orbiting
   const rng = createRng(99413);
   const starPalette = [
     [0.81, 0.89, 1.0],
     [1.0, 1.0, 1.0],
     [1.0, 0.9, 0.76],
   ];
-  const count = 1400;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i += 1) {
-    const u = rng();
-    const v = rng();
-    const theta = 2 * Math.PI * u;
-    const phi = Math.acos(2 * v - 1);
-    const r = 52000 + rng() * 4000;
-    positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-    positions[i * 3 + 1] = r * Math.cos(phi);
-    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+  const buildStarLayer = (count, rMin, rSpan, sizePx, opacity) => {
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      const u = rng();
+      const v = rng();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+      const r = rMin + rng() * rSpan;
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
 
-    const c = starPalette[Math.floor(rng() * starPalette.length)];
-    const lum = 0.35 + Math.pow(rng(), 2.0) * 0.65; // kept <= 1.0 so no hazy bloom smudges
-    colors[i * 3] = c[0] * lum;
-    colors[i * 3 + 1] = c[1] * lum;
-    colors[i * 3 + 2] = c[2] * lum;
-  }
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  starGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const starMat = new THREE.PointsMaterial({
-    map: circularStarTex,
-    size: 2.8,
-    sizeAttenuation: false,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.78,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  group.add(new THREE.Points(starGeo, starMat));
+      const c = starPalette[Math.floor(rng() * starPalette.length)];
+      const lum = 0.35 + Math.pow(rng(), 2.0) * 0.65; // kept <= 1.0 so no hazy bloom smudges
+      colors[i * 3] = c[0] * lum;
+      colors[i * 3 + 1] = c[1] * lum;
+      colors[i * 3 + 2] = c[2] * lum;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    starGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const starMat = new THREE.PointsMaterial({
+      map: circularStarTex,
+      size: sizePx,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    return new THREE.Points(starGeo, starMat);
+  };
+  // Far background stellar dome + closer 3D parallax layer (well outside Oort Cloud)
+  group.add(buildStarLayer(1100, 52000, 4500, 2.7, 0.78));
+  group.add(buildStarLayer(420, 22000, 18000, 3.2, 0.58));
 
   return group;
 }
@@ -1243,82 +1249,31 @@ export function createZodiacalGasVeil() {
 }
 
 /**
- * 13. ULTRA-FAINT EDGE-ONLY HELIOSPHERE / HELIOPAUSE FRESNEL RIM
- * Interior stays 100% pure #000000 space; strictly renders an ultra-faint edge-only Fresnel rim
- * pow(1.0 - abs(dot(N, V)), 4.0) at ~0.08 max opacity in deep faint slate-blue when zoomed far out.
+ * 13. SHARED ORGANIC MIST-LIKE INTERSTELLAR HELIOSPHERE CLOUD (Zero Circular Rim)
+ * Reuses the exact edge-fading 3D FBM mist + feathered cloud-wisp puffs from Outer Space,
+ * fading smoothly to 0 when zoomed deep inside the inner Solar System.
  */
 export function createHeliosphereEnvelope() {
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-    },
-    vertexShader: `
-      varying vec3 vLocalDir;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-      void main() {
-        vLocalDir = normalize(position);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      varying vec3 vLocalDir;
-      varying vec3 vWorldPos;
-      varying vec3 vWorldNormal;
-
-      float hash31(vec3 p) {
-        p = fract(p * 0.3183099 + 0.1);
-        p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-      }
-
-      float noise3(vec3 x) {
-        vec3 i = floor(x);
-        vec3 f = fract(x);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
-              mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
-          mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
-              mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
-          f.z
-        );
-      }
-
-      void main() {
-        vec3 N = normalize(vWorldNormal);
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float absNV = abs(dot(N, V));
-
-        // Strict edge-only Fresnel rim: interior stays 100% pure #000000 space!
-        float fresnel = pow(max(0.0001, 1.0 - absNV), 4.0) * smoothstep(0.0, 0.12, absNV);
-        // Only whispers into view as camera pulls out toward outer Solar System / Oort Cloud
-        float zoomReveal = smoothstep(1800.0, 4200.0, length(cameraPosition));
-
-        float wisp = 0.72 + 0.28 * noise3(vLocalDir * 4.5 + vec3(uTime * 0.005));
-        vec3 deepSlateBlue = vec3(0.24, 0.42, 0.68);
-
-        float alpha = fresnel * zoomReveal * wisp * 0.085;
-        if (alpha < 0.0015) discard;
-        gl_FragColor = vec4(deepSlateBlue, alpha);
-      }
-    `,
-    side: THREE.DoubleSide,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    toneMapped: true,
+  const mist = createInterstellarHeliosphereMist({
+    radius: 3750,
+    worldScale: 1.0,
+    puffCount: 150,
+    nearFadeStart: 900.0,
+    nearFadeEnd: 2600.0,
+    maxPuffPx: 165.0,
+    baseRenderOrder: 2,
+    seed: 91731,
   });
-
-  const geo = new THREE.SphereGeometry(3750, 56, 40);
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.scale.set(1.04, 0.94, 1.14);
-  mesh.renderOrder = 2;
-  mesh.frustumCulled = false;
-
-  return { mesh, material: mat };
+  return {
+    mesh: mist.group,
+    update(dtSec, elapsedSec, camDistFromOrigin) {
+      // Smoothly fade mist in only as camera pulls out past Jupiter/Saturn toward Kuiper Belt & Oort Cloud
+      const reveal = THREE.MathUtils.clamp((camDistFromOrigin - 1650) / 2200, 0, 1);
+      mist.group.visible = reveal > 0.01;
+      if (mist.group.visible) {
+        mist.update(dtSec, elapsedSec, reveal * 0.92, reveal * 0.88);
+      }
+    },
+    dispose: mist.dispose,
+  };
 }

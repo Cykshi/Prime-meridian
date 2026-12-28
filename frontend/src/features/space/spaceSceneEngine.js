@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -109,9 +110,9 @@ export function createSpaceSceneEngine(container, callbacks) {
 
   const width = Math.max(1, container.clientWidth);
   const height = Math.max(1, container.clientHeight);
-  // Far plane 200000 ensures distant Kuiper Belt / outer orbits and Milky Way sky sphere never clip when zoomed out to 25,000
-  const camera = new THREE.PerspectiveCamera(46, width / height, 0.08, 200000);
-  const GLOBAL_MAX_DISTANCE = 25000;
+  // Generous far plane (260000) prevents clipping at outer Kuiper/Oort/Heliosphere distances while keeping close-up precision
+  const camera = new THREE.PerspectiveCamera(46, width / height, 0.08, 260000);
+  const GLOBAL_MAX_DISTANCE = 28000;
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -512,16 +513,59 @@ export function createSpaceSceneEngine(container, callbacks) {
       ringUniformTargets.push({ bodyId: body.id, material: ringObj.material });
     }
 
-    // Delicate observatory hairline heliocentric orbit path (crisp cool silver-white #cbd5e1)
+    // 3D inclined directional depth-cued orbital ellipses (crisp/brighter trailing immediately behind each body)
     if (body.category === "planet" && body.orbitAu > 0) {
+      const INCL_DEG_MAP = {
+        mercury: 7.0,
+        venus: 3.39,
+        earth: 0.0,
+        mars: 1.85,
+        ceres: 10.59,
+        jupiter: 1.31,
+        saturn: 2.49,
+        uranus: 0.77,
+        neptune: 1.77,
+        pluto: 17.16,
+        haumea: 28.19,
+        makemake: 29.0,
+        eris: 44.04,
+      };
+      const incRad = (INCL_DEG_MAP[body.id] || 0) * DEG2RAD;
       const r = auToSceneRadius(body.orbitAu);
-      const pts = [];
-      for (let i = 0; i <= 160; i += 1) {
-        const a = (i / 160) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * r, 0, -Math.sin(a) * r));
+      const segs = 160;
+      const positions = new Float32Array((segs + 1) * 3);
+      const colors = new Float32Array((segs + 1) * 3);
+      const baseCol = new THREE.Color("#cbd5e1");
+      const trailHighlight = new THREE.Color("#f1f5f9");
+      const tmpC = new THREE.Color();
+      for (let i = 0; i <= segs; i += 1) {
+        const frac = i / segs; // 0 = planet head, trailing backward as frac increases -> 1
+        const a = -frac * Math.PI * 2;
+        const x = Math.cos(a) * r;
+        const zFlat = -Math.sin(a) * r;
+        positions[i * 3] = x;
+        positions[i * 3 + 1] = zFlat * Math.sin(incRad);
+        positions[i * 3 + 2] = zFlat * Math.cos(incRad);
+
+        // Directional depth-cue: bright/crisp immediately behind body (frac near 0), softly fading around loop
+        const cue = 0.28 + 0.72 * Math.pow(1 - frac, 2.2);
+        tmpC.copy(baseCol).lerp(trailHighlight, Math.pow(1 - frac, 3.0)).multiplyScalar(cue);
+        colors[i * 3] = tmpC.r;
+        colors[i * 3 + 1] = tmpC.g;
+        colors[i * 3 + 2] = tmpC.b;
       }
-      const line = buildOrbitLine(pts, "#cbd5e1", 0.18);
+      const orbitGeo = new THREE.BufferGeometry();
+      orbitGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      orbitGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      const orbitMat = new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      });
+      const line = new THREE.Line(orbitGeo, orbitMat);
       line.userData.bodyId = body.id;
+      line.userData.incRad = incRad;
       planetOrbitGroup.add(line);
       planetOrbitLines.push(line);
     }
@@ -1700,13 +1744,14 @@ export function createSpaceSceneEngine(container, callbacks) {
 
     const initEval = plan.evaluateAt(0);
     craftProxy.position.copy(initEval.position);
-    lookAtPoint.copy(initEval.position);
-    orbitState.targetDistance = initEval.camDistance;
-    orbitState.distance = initEval.camDistance * 1.15;
-    orbitState.targetPitch = initEval.camPitch;
-    orbitState.pitch = initEval.camPitch;
-    orbitState.targetYaw = 0.45;
-    orbitState.yaw = 0.45;
+    controls.target.copy(initEval.position);
+    const initDist = initEval.camDistance * 1.15;
+    camera.position.set(
+      initEval.position.x + Math.sin(0.45) * Math.cos(initEval.camPitch) * initDist,
+      initEval.position.y + Math.sin(initEval.camPitch) * initDist,
+      initEval.position.z + Math.cos(0.45) * Math.cos(initEval.camPitch) * initDist
+    );
+    controls.update();
 
     activeReplay = {
       plan,
@@ -1714,6 +1759,10 @@ export function createSpaceSceneEngine(container, callbacks) {
       paused: false,
       speed: 1,
       userAdjustedCamera: false,
+      choreoYaw: 0.45,
+      choreoPitch: initEval.camPitch,
+      choreoDist: initDist,
+      prevCraftPos: initEval.position.clone(),
       trailGeo,
       trailGlowGeo,
       craftProxy,
@@ -2425,24 +2474,80 @@ export function createSpaceSceneEngine(container, callbacks) {
     return Math.max(50000, Math.hypot(dx, dy, dz) * AU_KM);
   }
 
-  // === 9. SPACESHIP ORBITAL CAMERA & CINEMATIC FLIGHT CONTROLLER ===
-  // Boot cleanly into an elevated 3/4 Solar System overview framing inner planets, Asteroid Belt, comets & outer orbits
+  // === 9. NATIVE ORBITCONTROLS (ZOOM-TO-CURSOR, SCREEN-SPACE PANNING) + DELTA-ONLY TRACKING ===
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.075;
+  controls.enableRotate = true;
+  controls.enableZoom = true;
+  controls.enablePan = true;
+  controls.screenSpacePanning = true;
+  if ("zoomToCursor" in controls) {
+    controls.zoomToCursor = true;
+  }
+  controls.minDistance = 0.65;
+  controls.maxDistance = GLOBAL_MAX_DISTANCE;
+  controls.rotateSpeed = 0.72;
+  controls.zoomSpeed = 1.05;
+  controls.panSpeed = 0.95;
+
+  // Boot cleanly into an elevated 3/4 Solar System overview (target strictly user-owned immediately after boot)
+  controls.target.set(0, 0, 0);
+  camera.position.set(
+    Math.sin(0.62) * Math.cos(0.56) * 1480,
+    Math.sin(0.56) * 1480,
+    Math.cos(0.62) * Math.cos(0.56) * 1480
+  );
+  controls.update();
+
   let currentFocusId = "sun";
+  let trackedId = null;
   let throttleMultiplier = 1.0;
   let isTrackingPaused = false;
+  let isUserInteracting = false;
+  let hasPrevTrackedPos = false;
+  const prevTrackedPos = new THREE.Vector3();
+  const tmpDeltaVec = new THREE.Vector3();
+  const tmpCamOffset = new THREE.Vector3();
+  const tmpDestTarget = new THREE.Vector3();
+  const tmpEndOffset = new THREE.Vector3();
+  const tmpEndCamPos = new THREE.Vector3();
 
-  const orbitState = {
-    yaw: 0.62,
-    pitch: 0.56,
-    distance: 1480,
-    targetYaw: 0.62,
-    targetPitch: 0.56,
-    targetDistance: 1480,
-  };
-  const lookAtPoint = new THREE.Vector3(0, 0, 0);
+  // Subtle idle pointer parallax (yields immediately with zero snapping on user interaction)
+  const pointerNorm = { x: 0, y: 0 };
+  const swayApplied = new THREE.Vector3();
+  const tmpSwayTarget = new THREE.Vector3();
+  const tmpRightAxis = new THREE.Vector3();
+  const tmpUpAxis = new THREE.Vector3();
 
   let flight = null;
   let lastHudEmitMs = 0;
+
+  const handleControlsStart = () => {
+    isUserInteracting = true;
+    if (activeReplay) {
+      activeReplay.userAdjustedCamera = true;
+    }
+    if (flight) {
+      const destName = flight.destName;
+      flight = null;
+      onFlightUpdate?.({
+        inFlight: false,
+        originName: "",
+        destName,
+        destId: currentFocusId,
+        speedKms: 0,
+        remainingKm: 0,
+        etaSec: 0,
+        progress: 1,
+      });
+    }
+  };
+  const handleControlsEnd = () => {
+    isUserInteracting = false;
+  };
+  controls.addEventListener("start", handleControlsStart);
+  controls.addEventListener("end", handleControlsEnd);
 
   function flyTo(targetId) {
     if (activeReplay) {
@@ -2455,11 +2560,13 @@ export function createSpaceSceneEngine(container, callbacks) {
     const totalKm = computePhysicalDistanceKm(originInfo, destInfo);
 
     const startCamPos = camera.position.clone();
-    const startLookAt = lookAtPoint.clone();
+    const startLookAt = controls.target.clone();
 
     // Position arrival camera on the sunlit 3/4 side of spacecraft & close-up targets
-    // so gold mirrors, metallic foil, and solar arrays catch direct sunlight (never backlit black silhouettes).
-    let arriveYaw = orbitState.yaw;
+    const curOff = camera.position.clone().sub(controls.target);
+    let arriveYaw = Number.isFinite(Math.atan2(curOff.x, curOff.z))
+      ? Math.atan2(curOff.x, curOff.z)
+      : 0.62;
     let arrivePitch = 0.24;
     const isSpacecraftTarget =
       !BODY_BY_ID.has(destInfo.id) && !METEOR_SHOWER_BY_ID.has(destInfo.id);
@@ -2467,12 +2574,10 @@ export function createSpaceSceneEngine(container, callbacks) {
       const toSun = destInfo.worldPos.clone().multiplyScalar(-1);
       if (toSun.lengthSq() > 0.001) {
         toSun.normalize();
-        // Sunlit 3/4 key-light vantage slightly off-axis from the Sun vector
         arriveYaw = Math.atan2(toSun.x, toSun.z) + 0.54;
         arrivePitch = 0.24;
       }
     } else if (destInfo.id !== "sun") {
-      // Frame planets & moons with a classic dramatic sunlit crescent/gibbous phase
       const toSun = destInfo.worldPos.clone().multiplyScalar(-1);
       if (toSun.lengthSq() > 0.001) {
         toSun.normalize();
@@ -2482,6 +2587,8 @@ export function createSpaceSceneEngine(container, callbacks) {
     }
 
     const arriveDist = destInfo.viewDistance;
+    // Slight right-shift offset so arrived body sits cleanly beside the right-hand info drawer
+    const targetRightShift = destInfo.id === "sun" ? 0 : Math.min(arriveDist * 0.085, 18);
     const directVec = destInfo.worldPos.clone().sub(startCamPos);
     const sceneDist = directVec.length();
     const midPoint = startCamPos.clone().lerp(destInfo.worldPos, 0.45);
@@ -2489,10 +2596,10 @@ export function createSpaceSceneEngine(container, callbacks) {
 
     const baseDurationSec =
       sceneDist < 22
-        ? 2.2
+        ? 1.8
         : sceneDist < 120
-          ? 4.0
-          : Math.min(7.0, 4.6 + Math.log10(sceneDist) * 0.7);
+          ? 3.2
+          : Math.min(5.6, 3.8 + Math.log10(sceneDist) * 0.6);
 
     flight = {
       originId: originInfo.id,
@@ -2506,11 +2613,14 @@ export function createSpaceSceneEngine(container, callbacks) {
       arriveYaw,
       arrivePitch,
       arriveDist,
+      targetRightShift,
       totalKm,
       baseDurationSec,
       progress: 0,
     };
 
+    trackedId = destInfo.id === "sun" ? null : destInfo.id;
+    hasPrevTrackedPos = false;
     isTrackingPaused = false;
     onFlightUpdate?.({
       inFlight: true,
@@ -2530,6 +2640,15 @@ export function createSpaceSceneEngine(container, callbacks) {
 
   function setTrackingPaused(paused) {
     isTrackingPaused = Boolean(paused);
+    if (!isTrackingPaused && trackedId) {
+      const info = getTargetWorldInfo(trackedId);
+      if (info) {
+        prevTrackedPos.copy(info.worldPos);
+        hasPrevTrackedPos = true;
+      }
+    } else if (isTrackingPaused) {
+      hasPrevTrackedPos = false;
+    }
   }
 
   function selectObjectById(id) {
@@ -2697,31 +2816,26 @@ export function createSpaceSceneEngine(container, callbacks) {
     lastX = e.clientX;
     lastY = e.clientY;
     totalMove = 0;
-    domEl.setPointerCapture?.(e.pointerId);
     domEl.style.cursor = "grabbing";
   };
 
   const handlePointerMove = (e) => {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    pointerNorm.x = (e.clientX / w - 0.5) * 2;
+    pointerNorm.y = (e.clientY / h - 0.5) * 2;
+
     if (isDragging) {
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
       totalMove += Math.hypot(dx, dy);
-
-      if (!flight) {
-        if (activeReplay) activeReplay.userAdjustedCamera = true;
-        orbitState.targetYaw -= dx * 0.0055;
-        orbitState.targetPitch = Math.max(
-          -1.42,
-          Math.min(1.42, orbitState.targetPitch + dy * 0.0055)
-        );
-      }
       return;
     }
 
     const now = performance.now();
-    if (now - lastHoverCheck < 50) return;
+    if (now - lastHoverCheck < 75) return;
     lastHoverCheck = now;
 
     const hitId = pickAtClient(e.clientX, e.clientY);
@@ -2741,6 +2855,8 @@ export function createSpaceSceneEngine(container, callbacks) {
       const hitId = pickAtClient(e.clientX, e.clientY);
       if (hitId) {
         selectObjectById(hitId);
+        trackedId = hitId === "sun" ? null : hitId;
+        hasPrevTrackedPos = false;
         onSelectObject?.(hitId);
       } else {
         onEmptyClick?.();
@@ -2748,14 +2864,22 @@ export function createSpaceSceneEngine(container, callbacks) {
     }
   };
 
+  // Double-clicking any planet, moon, comet, NEO, or spacecraft flies smoothly straight to it
+  const handleDoubleClick = (e) => {
+    const hitId = pickAtClient(e.clientX, e.clientY);
+    if (hitId) {
+      selectObjectById(hitId);
+      onSelectObject?.(hitId);
+      flyTo(hitId);
+    }
+  };
+
   let continuousZoomDir = 0; // -1 = zoom in, +1 = zoom out, 0 = idle
-  let lastTrackedFocusId = null;
-  const prevFocusWorldPos = new THREE.Vector3();
 
   function getActiveZoomLimits() {
     const focusInfo = getTargetWorldInfo(currentFocusId);
     return {
-      minD: focusInfo?.minDistance || 0.55,
+      minD: Math.max(0.55, focusInfo?.minDistance || 0.55),
       maxD: GLOBAL_MAX_DISTANCE,
     };
   }
@@ -2765,7 +2889,6 @@ export function createSpaceSceneEngine(container, callbacks) {
       activeReplay.userAdjustedCamera = true;
     }
     if (flight) {
-      // Allow immediate manual zoom override even if mid-flight
       flight = null;
       onFlightUpdate?.({
         inFlight: false,
@@ -2778,11 +2901,14 @@ export function createSpaceSceneEngine(container, callbacks) {
         progress: 1,
       });
     }
+    tmpCamOffset.copy(camera.position).sub(controls.target);
+    const curDist = tmpCamOffset.length();
+    if (!Number.isFinite(curDist) || curDist < 1e-4) return;
     const { minD, maxD } = getActiveZoomLimits();
-    orbitState.targetDistance = Math.max(
-      minD,
-      Math.min(maxD, orbitState.targetDistance * factor)
-    );
+    const nextDist = Math.max(minD, Math.min(maxD, curDist * factor));
+    tmpCamOffset.multiplyScalar(nextDist / curDist);
+    camera.position.copy(controls.target).add(tmpCamOffset);
+    controls.update();
   }
 
   function setContinuousZoom(dir) {
@@ -2802,20 +2928,6 @@ export function createSpaceSceneEngine(container, callbacks) {
     }
   }
 
-  const handleWheel = (e) => {
-    e.preventDefault();
-    // Smooth exponential proportional zoom (zoomSpeed 1.25): effortlessly scales from small craft to full Solar System
-    const normDelta =
-      e.deltaMode === 1
-        ? e.deltaY * 28
-        : e.deltaMode === 2
-          ? e.deltaY * 420
-          : e.deltaY;
-    const step = THREE.MathUtils.clamp(Math.abs(normDelta) * 0.0022, 0.05, 0.32);
-    const factor = Math.exp(Math.sign(normDelta) * step * 1.25);
-    applyZoomFactor(factor);
-  };
-
   const handleResize = () => {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
@@ -2834,7 +2946,7 @@ export function createSpaceSceneEngine(container, callbacks) {
   window.addEventListener("pointermove", handlePointerMove);
   window.addEventListener("pointerup", handlePointerUp);
   window.addEventListener("pointercancel", handlePointerUp);
-  domEl.addEventListener("wheel", handleWheel, { passive: false });
+  domEl.addEventListener("dblclick", handleDoubleClick);
   window.addEventListener("resize", handleResize);
 
   // === 11. MAIN 60FPS ANIMATION LOOP ===
@@ -2872,12 +2984,12 @@ export function createSpaceSceneEngine(container, callbacks) {
     lastFrameMs = nowMs;
     elapsedSec += dtSec;
 
-    // 1. Animate Boiling Sun photosphere shader, zodiacal gas & heliosphere
+    // 1. Animate Boiling Sun photosphere shader, zodiacal gas & shared organic mist Heliosphere
     if (sunShaderMat) {
       sunShaderMat.uniforms.uTime.value = elapsedSec;
     }
     zodiacalGasVeil.material.uniforms.uTime.value = elapsedSec;
-    heliosphereEnvelope.material.uniforms.uTime.value = elapsedSec;
+    heliosphereEnvelope.update(dtSec, elapsedSec, camera.position.length());
 
     // 2. Refresh live ephemeris positions every 15s (when in LIVE mode) & smoothly glide when scrubbed
     if (isLiveClock && !activeReplay && nowMs - lastAstroRefreshMs > 15000) {
@@ -3123,31 +3235,43 @@ export function createSpaceSceneEngine(container, callbacks) {
       const gBase = activeReplay.plan.isEarthLaunch ? 1.45 : 3.8;
       activeReplay.headGlow.scale.set(gBase * glowPulse, gBase * glowPulse, 1);
 
-      // Smooth camera choreography (user can freely drag/zoom without fighting the camera)
-      if (continuousZoomDir !== 0) {
-        orbitState.targetDistance = Math.max(
-          4,
-          Math.min(GLOBAL_MAX_DISTANCE, orbitState.targetDistance * Math.exp(continuousZoomDir * dtSec * 1.55))
-        );
+      // Remove previous frame's subtle idle sway before computing camera logic
+      if (swayApplied.lengthSq() > 1e-12) {
+        camera.position.sub(swayApplied);
+        swayApplied.set(0, 0, 0);
       }
-      if (!isDragging && !activeReplay.userAdjustedCamera) {
+
+      // Smooth choreography when untouched; pure delta-only tracking once user pans/zooms/orbits!
+      if (activeReplay.userAdjustedCamera) {
+        tmpDeltaVec.copy(st.position).sub(activeReplay.prevCraftPos);
+        if (tmpDeltaVec.lengthSq() > 1e-10) {
+          camera.position.add(tmpDeltaVec);
+          controls.target.add(tmpDeltaVec);
+        }
+        if (continuousZoomDir !== 0) {
+          tmpCamOffset.copy(camera.position).sub(controls.target);
+          const curD = Math.max(0.1, tmpCamOffset.length());
+          const nextD = Math.max(
+            controls.minDistance,
+            Math.min(GLOBAL_MAX_DISTANCE, curD * Math.exp(continuousZoomDir * dtSec * 1.55))
+          );
+          tmpCamOffset.multiplyScalar(nextD / curD);
+          camera.position.copy(controls.target).add(tmpCamOffset);
+        }
+        controls.update();
+      } else {
         const choreoLerp = Math.min(1, dtSec * 2.4);
-        orbitState.targetDistance += (st.camDistance - orbitState.targetDistance) * choreoLerp;
-        orbitState.targetPitch += (st.camPitch - orbitState.targetPitch) * choreoLerp;
-        orbitState.targetYaw += 0.065 * dtSec;
+        activeReplay.choreoDist += (st.camDistance - activeReplay.choreoDist) * choreoLerp;
+        activeReplay.choreoPitch += (st.camPitch - activeReplay.choreoPitch) * choreoLerp;
+        activeReplay.choreoYaw += 0.055 * dtSec;
+        controls.target.lerp(st.position, Math.min(1, dtSec * 6.0));
+        const ox = Math.sin(activeReplay.choreoYaw) * Math.cos(activeReplay.choreoPitch) * activeReplay.choreoDist;
+        const oy = Math.sin(activeReplay.choreoPitch) * activeReplay.choreoDist;
+        const oz = Math.cos(activeReplay.choreoYaw) * Math.cos(activeReplay.choreoPitch) * activeReplay.choreoDist;
+        camera.position.set(controls.target.x + ox, controls.target.y + oy, controls.target.z + oz);
+        camera.lookAt(controls.target);
       }
-
-      const damp = Math.min(1, dtSec * 6.5);
-      orbitState.yaw += (orbitState.targetYaw - orbitState.yaw) * damp;
-      orbitState.pitch += (orbitState.targetPitch - orbitState.pitch) * damp;
-      orbitState.distance += (orbitState.targetDistance - orbitState.distance) * damp;
-
-      lookAtPoint.lerp(st.position, Math.min(1, dtSec * 6.0));
-      const ox = Math.sin(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
-      const oy = Math.sin(orbitState.pitch) * orbitState.distance;
-      const oz = Math.cos(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
-      camera.position.set(lookAtPoint.x + ox, lookAtPoint.y + oy, lookAtPoint.z + oz);
-      camera.lookAt(lookAtPoint);
+      activeReplay.prevCraftPos.copy(st.position);
 
       emitReplayTelemetry(false);
 
@@ -3155,7 +3279,12 @@ export function createSpaceSceneEngine(container, callbacks) {
         stopMissionReplay({ parkAtTarget: true });
       }
     } else if (flight) {
-      const duration = Math.max(0.8, flight.baseDurationSec / throttleMultiplier);
+      if (swayApplied.lengthSq() > 1e-12) {
+        camera.position.sub(swayApplied);
+        swayApplied.set(0, 0, 0);
+      }
+
+      const duration = Math.max(0.75, flight.baseDurationSec / throttleMultiplier);
       flight.progress = Math.min(1, flight.progress + dtSec / duration);
 
       const u = flight.progress;
@@ -3167,28 +3296,33 @@ export function createSpaceSceneEngine(container, callbacks) {
 
       const destInfo = getTargetWorldInfo(flight.destId);
       const destCenter = destInfo ? destInfo.worldPos : flight.startLookAt;
-      const endOffset = new THREE.Vector3(
+      const shiftAmt = flight.targetRightShift || 0;
+      const shiftX = Math.cos(flight.arriveYaw) * shiftAmt;
+      const shiftZ = -Math.sin(flight.arriveYaw) * shiftAmt;
+      tmpDestTarget.set(destCenter.x + shiftX, destCenter.y, destCenter.z + shiftZ);
+
+      tmpEndOffset.set(
         Math.sin(flight.arriveYaw) * Math.cos(flight.arrivePitch) * flight.arriveDist,
         Math.sin(flight.arrivePitch) * flight.arriveDist,
         Math.cos(flight.arriveYaw) * Math.cos(flight.arrivePitch) * flight.arriveDist
       );
-      const endCamPos = destCenter.clone().add(endOffset);
+      tmpEndCamPos.copy(tmpDestTarget).add(tmpEndOffset);
 
       const inv = 1 - ease;
       camera.position.set(
         inv * inv * flight.startCamPos.x +
           2 * inv * ease * flight.midPoint.x +
-          ease * ease * endCamPos.x,
+          ease * ease * tmpEndCamPos.x,
         inv * inv * flight.startCamPos.y +
           2 * inv * ease * flight.midPoint.y +
-          ease * ease * endCamPos.y,
+          ease * ease * tmpEndCamPos.y,
         inv * inv * flight.startCamPos.z +
           2 * inv * ease * flight.midPoint.z +
-          ease * ease * endCamPos.z
+          ease * ease * tmpEndCamPos.z
       );
 
-      lookAtPoint.lerpVectors(flight.startLookAt, destCenter, Math.min(1, ease * 1.15));
-      camera.lookAt(lookAtPoint);
+      controls.target.lerpVectors(flight.startLookAt, tmpDestTarget, Math.min(1, ease * 1.12));
+      camera.lookAt(controls.target);
 
       streakStrength = Math.min(1, velBell / 1.45);
       const streakLen = 0.8 + streakStrength * 9.5;
@@ -3223,67 +3357,100 @@ export function createSpaceSceneEngine(container, callbacks) {
 
       if (flight.progress >= 1) {
         currentFocusId = flight.destId;
-        orbitState.yaw = flight.arriveYaw;
-        orbitState.targetYaw = flight.arriveYaw;
-        orbitState.pitch = flight.arrivePitch;
-        orbitState.targetPitch = flight.arrivePitch;
-        orbitState.distance = flight.arriveDist;
-        orbitState.targetDistance = flight.arriveDist;
+        trackedId = flight.destId === "sun" ? null : flight.destId;
+        if (destInfo && trackedId) {
+          prevTrackedPos.copy(destInfo.worldPos);
+          hasPrevTrackedPos = true;
+        } else {
+          hasPrevTrackedPos = false;
+        }
         const arrivedHost = flight.destHostBodyId;
         const arrivedId = flight.destId;
         flight = null;
+        controls.update();
         onArrival?.(arrivedId, arrivedHost);
       }
     } else {
-      // Continuous smooth 60fps press-and-hold zoom (+ / -) respecting dynamic minDistance & 25,000 maxDistance
-      if (continuousZoomDir !== 0) {
-        const { minD, maxD } = getActiveZoomLimits();
-        orbitState.targetDistance = Math.max(
-          minD,
-          Math.min(maxD, orbitState.targetDistance * Math.exp(continuousZoomDir * dtSec * 1.55))
-        );
+      // Undo previous frame's idle perspective sway cleanly before OrbitControls & delta tracking
+      if (swayApplied.lengthSq() > 1e-12) {
+        camera.position.sub(swayApplied);
       }
 
-      if (!isDragging && !isTrackingPaused) {
-        orbitState.targetYaw += 0.036 * dtSec;
-      }
-      const damp = Math.min(1, dtSec * 8.5);
-      orbitState.yaw += (orbitState.targetYaw - orbitState.yaw) * damp;
-      orbitState.pitch += (orbitState.targetPitch - orbitState.pitch) * damp;
-      orbitState.distance += (orbitState.targetDistance - orbitState.distance) * damp;
-
-      // Delta-track the focused object without ever resetting user camera distance
-      const focusInfo = getTargetWorldInfo(currentFocusId);
-      if (focusInfo) {
-        if (lastTrackedFocusId === currentFocusId) {
-          lookAtPoint.x += focusInfo.worldPos.x - prevFocusWorldPos.x;
-          lookAtPoint.y += focusInfo.worldPos.y - prevFocusWorldPos.y;
-          lookAtPoint.z += focusInfo.worldPos.z - prevFocusWorldPos.z;
-          // Gently keep target centered on moving object without touching camera distance
-          lookAtPoint.lerp(focusInfo.worldPos, Math.min(1, dtSec * 8));
-        } else {
-          lastTrackedFocusId = currentFocusId;
-          lookAtPoint.lerp(focusInfo.worldPos, Math.min(1, dtSec * 10));
+      // Pure delta-only tracking when Track is ON: moves camera & target strictly by moving body displacement
+      // without ever overwriting controls.target or snapping back to the Sun!
+      if (!isTrackingPaused && trackedId) {
+        const trackInfo = getTargetWorldInfo(trackedId);
+        if (trackInfo) {
+          if (hasPrevTrackedPos) {
+            tmpDeltaVec.copy(trackInfo.worldPos).sub(prevTrackedPos);
+            if (tmpDeltaVec.lengthSq() > 1e-10) {
+              camera.position.add(tmpDeltaVec);
+              controls.target.add(tmpDeltaVec);
+            }
+          }
+          prevTrackedPos.copy(trackInfo.worldPos);
+          hasPrevTrackedPos = true;
         }
-        prevFocusWorldPos.copy(focusInfo.worldPos);
       }
 
-      const ox = Math.sin(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
-      const oy = Math.sin(orbitState.pitch) * orbitState.distance;
-      const oz = Math.cos(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.distance;
-      camera.position.set(lookAtPoint.x + ox, lookAtPoint.y + oy, lookAtPoint.z + oz);
-      camera.lookAt(lookAtPoint);
+      // Smooth press-and-hold zoom (+ / - dock buttons) along camera-to-target vector
+      if (continuousZoomDir !== 0) {
+        tmpCamOffset.copy(camera.position).sub(controls.target);
+        const curD = tmpCamOffset.length();
+        if (Number.isFinite(curD) && curD > 1e-4) {
+          const { minD, maxD } = getActiveZoomLimits();
+          const nextD = Math.max(
+            minD,
+            Math.min(maxD, curD * Math.exp(continuousZoomDir * dtSec * 1.55))
+          );
+          tmpCamOffset.multiplyScalar(nextD / curD);
+          camera.position.copy(controls.target).add(tmpCamOffset);
+        }
+      }
+
+      // Dynamic distance-scaled zoomSpeed & panSpeed (fine control close to spacecraft/planets, brisk past Neptune)
+      const camTargetDist = Math.max(0.2, camera.position.distanceTo(controls.target));
+      const logScale = THREE.MathUtils.clamp((Math.log10(camTargetDist) - 0.5) / 3.4, 0, 1);
+      controls.zoomSpeed = THREE.MathUtils.lerp(0.68, 1.65, logScale);
+      controls.panSpeed = THREE.MathUtils.lerp(0.68, 1.38, logScale);
+      controls.minDistance = 0.55;
+
+      controls.update();
+
+      // Subtle idle pointer perspective sway (immediately yields to 0 with zero snapping when interacting)
+      if (!isUserInteracting && !isDragging && continuousZoomDir === 0 && camTargetDist > 8) {
+        const swayAmp = Math.min(camTargetDist * 0.012, 22);
+        tmpRightAxis.setFromMatrixColumn(camera.matrixWorld, 0);
+        tmpUpAxis.setFromMatrixColumn(camera.matrixWorld, 1);
+        tmpSwayTarget
+          .copy(tmpRightAxis)
+          .multiplyScalar(pointerNorm.x * swayAmp)
+          .addScaledVector(tmpUpAxis, -pointerNorm.y * swayAmp * 0.65);
+        swayApplied.lerp(tmpSwayTarget, Math.min(1, dtSec * 2.5));
+      } else {
+        swayApplied.lerp(zeroSunVec, Math.min(1, dtSec * 9.0));
+      }
+      if (swayApplied.lengthSq() > 1e-10) {
+        camera.position.add(swayApplied);
+        camera.lookAt(controls.target);
+      }
     }
 
     streakMat.opacity = streakStrength * 0.4;
 
-    // 8. Gently dim observatory hairline orbit lines (and apply Spotlight Isolation during Mission Replay)
-    const orbitOpacity = THREE.MathUtils.clamp((orbitState.distance - 14) / 85, 0.05, 0.2);
+    // 8. Sync directional depth-cued planet orbit orientation to live orbital azimuth & gently dim close-up
+    const activeCamDist = camera.position.distanceTo(controls.target);
+    const orbitOpacity = THREE.MathUtils.clamp((activeCamDist - 12) / 95, 0.14, 0.36);
     const spotlightBodies = activeReplay?.plan?.spotlightBodyIds || null;
     for (let i = 0; i < planetOrbitLines.length; i += 1) {
       const line = planetOrbitLines[i];
+      const bp = bodyPositions.get(line.userData.bodyId);
+      if (bp) {
+        const az = Math.atan2(-bp.scene[2], bp.scene[0]);
+        if (Number.isFinite(az)) line.rotation.y = az;
+      }
       if (spotlightBodies) {
-        line.material.opacity = spotlightBodies.has(line.userData.bodyId) ? 0.26 : 0.025;
+        line.material.opacity = spotlightBodies.has(line.userData.bodyId) ? 0.45 : 0.04;
       } else {
         line.material.opacity = orbitOpacity;
       }
@@ -3370,7 +3537,7 @@ export function createSpaceSceneEngine(container, callbacks) {
       !BODY_BY_ID.has(currentFocusId) &&
       !METEOR_SHOWER_BY_ID.has(currentFocusId) &&
       !COMET_BY_ID.has(currentFocusId) &&
-      orbitState.distance < 8.5;
+      activeCamDist < 8.5;
     const targetFill = isCloseCraft ? 2.1 : 0.0;
     const targetRim = isCloseCraft ? 1.15 : 0.0;
     const fillLerp = Math.min(1, dtSec * 6.0);
@@ -3385,12 +3552,31 @@ export function createSpaceSceneEngine(container, callbacks) {
 
   function zoomToOverview() {
     if (activeReplay) stopMissionReplay({ parkAtTarget: false });
-    flight = null;
     currentFocusId = "sun";
-    orbitState.targetYaw = 0.62;
-    orbitState.targetPitch = 0.56;
-    orbitState.targetDistance = 1480;
+    trackedId = null;
+    hasPrevTrackedPos = false;
     isTrackingPaused = false;
+    const startCamPos = camera.position.clone();
+    const startLookAt = controls.target.clone();
+    const midPoint = startCamPos.clone().lerp(new THREE.Vector3(0, 0, 0), 0.45);
+    midPoint.y += 180;
+    flight = {
+      originId: currentFocusId,
+      originName: "Solar System",
+      destId: "sun",
+      destName: "Solar System",
+      destHostBodyId: "sun",
+      startCamPos,
+      midPoint,
+      startLookAt,
+      arriveYaw: 0.62,
+      arrivePitch: 0.56,
+      arriveDist: 1480,
+      targetRightShift: 0,
+      totalKm: 0,
+      baseDurationSec: 1.5,
+      progress: 0,
+    };
     onFlightUpdate?.({
       inFlight: false,
       originName: "Solar System",
@@ -3428,11 +3614,14 @@ export function createSpaceSceneEngine(container, callbacks) {
     dispose() {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       clearReplayVisuals();
+      controls.removeEventListener("start", handleControlsStart);
+      controls.removeEventListener("end", handleControlsEnd);
+      controls.dispose();
       domEl.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerUp);
-      domEl.removeEventListener("wheel", handleWheel);
+      domEl.removeEventListener("dblclick", handleDoubleClick);
       window.removeEventListener("resize", handleResize);
       clearSelectedOrbitRing();
       kuiperBeltParticles.geometry.dispose();
@@ -3443,8 +3632,7 @@ export function createSpaceSceneEngine(container, callbacks) {
         if (n.geometry) n.geometry.dispose();
       });
       zodiacalGasVeil.material.dispose();
-      heliosphereEnvelope.mesh.geometry.dispose();
-      heliosphereEnvelope.material.dispose();
+      heliosphereEnvelope.dispose();
       selectionBorderTex.dispose();
       selectionShadowMat.dispose();
       for (let i = 0; i < labelEntries.length; i += 1) {
