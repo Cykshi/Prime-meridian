@@ -26,7 +26,14 @@ import {
   getHighlightedShowerId,
   isSpacecraftLaunchedAt,
   propagateEarthSatellitesInPlace,
+  updateSolarSystemPositionsInPlace,
 } from "./spaceCatalog.js";
+import {
+  SOLAR_SYSTEM_ELEMENTS,
+  dateToJulianDate,
+  julianDateToDate,
+  sampleKeplerOrbitCurve,
+} from "../../utils/keplerOrbit.js";
 import { buildMissionReplayPlan } from "../../physics/missionTrajectoryEngine.js";
 import {
   SPACE_TEXTURE_URLS,
@@ -344,11 +351,37 @@ export function createSpaceSceneEngine(container, callbacks) {
   let earthCloudsMesh = null;
   const ringUniformTargets = [];
 
+  // Independent planetary orbital simulation clock (starts at current UTC J2000-derived epoch, playing smoothly at 20 d/s)
+  const BASE_SOLAR_DAYS_PER_SEC = 20.0;
+  let orbitPlaying = true;
+  let simJD = dateToJulianDate(new Date());
+  let simJdTarget = null;
   let isLiveClock = true;
-  let simulationDate = new Date();
-  let bodyPositions = computeSolarSystemPositions(simulationDate);
-  let targetBodyPositions = bodyPositions;
-  let bodyLerpActive = false;
+  let simulationDate = julianDateToDate(simJD);
+  let bodyPositions = computeSolarSystemPositions(simJD);
+
+  // GPU shader for directional depth-cued elliptical orbits (zero per-frame geometry rebuilds!)
+  const ORBIT_TRAIL_VERT = `
+    attribute float aNu;
+    varying float vNu;
+    void main() {
+      vNu = aNu;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `;
+  const ORBIT_TRAIL_FRAG = `
+    uniform float uPlanetNu;
+    uniform float uOpacity;
+    uniform vec3 uBaseColor;
+    uniform vec3 uTrailColor;
+    varying float vNu;
+    void main() {
+      float behind = mod(uPlanetNu - vNu + 6.2831853, 6.2831853) / 6.2831853;
+      float cue = 0.28 + 0.72 * pow(1.0 - behind, 2.2);
+      vec3 col = mix(uBaseColor, uTrailColor, pow(1.0 - behind, 3.0)) * cue;
+      gl_FragColor = vec4(col, uOpacity);
+    }
+  `;
 
   for (const body of CELESTIAL_BODIES) {
     const group = new THREE.Group();
@@ -513,61 +546,33 @@ export function createSpaceSceneEngine(container, callbacks) {
       ringUniformTargets.push({ bodyId: body.id, material: ringObj.material });
     }
 
-    // 3D inclined directional depth-cued orbital ellipses (crisp/brighter trailing immediately behind each body)
+    // Exact 3D inclined elliptical orbital curves sampled from shared `keplerOrbit.js`
+    // (guarantees planets glide strictly along their drawn orbits with GPU-driven trailing depth-cue!)
     if (body.category === "planet" && body.orbitAu > 0) {
-      const INCL_DEG_MAP = {
-        mercury: 7.0,
-        venus: 3.39,
-        earth: 0.0,
-        mars: 1.85,
-        ceres: 10.59,
-        jupiter: 1.31,
-        saturn: 2.49,
-        uranus: 0.77,
-        neptune: 1.77,
-        pluto: 17.16,
-        haumea: 28.19,
-        makemake: 29.0,
-        eris: 44.04,
-      };
-      const incRad = (INCL_DEG_MAP[body.id] || 0) * DEG2RAD;
-      const r = auToSceneRadius(body.orbitAu);
-      const segs = 160;
-      const positions = new Float32Array((segs + 1) * 3);
-      const colors = new Float32Array((segs + 1) * 3);
-      const baseCol = new THREE.Color("#cbd5e1");
-      const trailHighlight = new THREE.Color("#f1f5f9");
-      const tmpC = new THREE.Color();
-      for (let i = 0; i <= segs; i += 1) {
-        const frac = i / segs; // 0 = planet head, trailing backward as frac increases -> 1
-        const a = -frac * Math.PI * 2;
-        const x = Math.cos(a) * r;
-        const zFlat = -Math.sin(a) * r;
-        positions[i * 3] = x;
-        positions[i * 3 + 1] = zFlat * Math.sin(incRad);
-        positions[i * 3 + 2] = zFlat * Math.cos(incRad);
-
-        // Directional depth-cue: bright/crisp immediately behind body (frac near 0), softly fading around loop
-        const cue = 0.28 + 0.72 * Math.pow(1 - frac, 2.2);
-        tmpC.copy(baseCol).lerp(trailHighlight, Math.pow(1 - frac, 3.0)).multiplyScalar(cue);
-        colors[i * 3] = tmpC.r;
-        colors[i * 3 + 1] = tmpC.g;
-        colors[i * 3 + 2] = tmpC.b;
+      const el = SOLAR_SYSTEM_ELEMENTS[body.id];
+      if (el) {
+        const sampled = sampleKeplerOrbitCurve(el, auToSceneRadius, 180);
+        const orbitGeo = new THREE.BufferGeometry();
+        orbitGeo.setAttribute("position", new THREE.BufferAttribute(sampled.positions, 3));
+        orbitGeo.setAttribute("aNu", new THREE.BufferAttribute(sampled.nuAngles, 1));
+        const initNu = bodyPositions.get(body.id)?.nu || 0;
+        const orbitMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uPlanetNu: { value: initNu },
+            uOpacity: { value: 0.32 },
+            uBaseColor: { value: new THREE.Color("#cbd5e1") },
+            uTrailColor: { value: new THREE.Color("#f1f5f9") },
+          },
+          vertexShader: ORBIT_TRAIL_VERT,
+          fragmentShader: ORBIT_TRAIL_FRAG,
+          transparent: true,
+          depthWrite: false,
+        });
+        const line = new THREE.Line(orbitGeo, orbitMat);
+        line.userData.bodyId = body.id;
+        planetOrbitGroup.add(line);
+        planetOrbitLines.push(line);
       }
-      const orbitGeo = new THREE.BufferGeometry();
-      orbitGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      orbitGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-      const orbitMat = new THREE.LineBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.32,
-        depthWrite: false,
-      });
-      const line = new THREE.Line(orbitGeo, orbitMat);
-      line.userData.bodyId = body.id;
-      line.userData.incRad = incRad;
-      planetOrbitGroup.add(line);
-      planetOrbitLines.push(line);
     }
 
     // Delicate hairline moon orbit rings
@@ -1632,11 +1637,13 @@ export function createSpaceSceneEngine(container, callbacks) {
 
   function startMissionReplay(targetObj) {
     if (!targetObj?.id) return;
-    // Cancel any active transit and snap ephemeris interpolation so trajectory aligns cleanly
+    // Cancel any active transit and snap pending date glide so trajectory aligns cleanly
     flight = null;
-    if (bodyLerpActive) {
-      bodyPositions = targetBodyPositions;
-      bodyLerpActive = false;
+    if (simJdTarget !== null) {
+      simJD = simJdTarget;
+      simJdTarget = null;
+      simulationDate = julianDateToDate(simJD);
+      updateSolarSystemPositionsInPlace(bodyPositions, simJD, elapsedSec);
       for (const body of CELESTIAL_BODIES) {
         const g = bodyGroups.get(body.id);
         const p = bodyPositions.get(body.id);
@@ -1808,17 +1815,24 @@ export function createSpaceSceneEngine(container, callbacks) {
     }
     if (!dateOrNull) {
       isLiveClock = true;
-      simulationDate = new Date();
+      orbitPlaying = true;
+      simJdTarget = dateToJulianDate(new Date());
+      simulationDate = julianDateToDate(simJdTarget);
     } else {
       isLiveClock = false;
+      orbitPlaying = false;
+      simJdTarget = dateToJulianDate(dateOrNull);
       simulationDate = new Date(dateOrNull.getTime());
     }
-    targetBodyPositions = computeSolarSystemPositions(simulationDate);
-    bodyLerpActive = true;
     applyAllLayerVisibility();
     if (selectedId && orbitRingEnabled) {
       showOrbitRingForId(selectedId);
     }
+  }
+
+  function setOrbitPlaying(playing) {
+    orbitPlaying = Boolean(playing);
+    if (orbitPlaying) simJdTarget = null;
   }
 
   function applyAllLayerVisibility() {
@@ -2070,14 +2084,20 @@ export function createSpaceSceneEngine(container, callbacks) {
 
     const body = BODY_BY_ID.get(targetId);
     if (body && body.category === "planet" && body.orbitAu > 0) {
-      const r = auToSceneRadius(body.orbitAu);
-      const pts = [];
-      for (let i = 0; i <= 160; i += 1) {
-        const a = (i / 160) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * r, 0, -Math.sin(a) * r));
+      const el = SOLAR_SYSTEM_ELEMENTS[body.id];
+      if (el) {
+        const sampled = sampleKeplerOrbitCurve(el, auToSceneRadius, 180);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(sampled.positions, 3));
+        const mat = new THREE.LineBasicMaterial({
+          color: "#38bdf8",
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+        });
+        selectedOrbitLine = new THREE.Line(geo, mat);
+        scene.add(selectedOrbitLine);
       }
-      selectedOrbitLine = buildOrbitLine(pts, "#38bdf8", 0.48);
-      scene.add(selectedOrbitLine);
       return;
     }
     if (body && body.category === "moons" && body.parentId) {
@@ -2358,7 +2378,10 @@ export function createSpaceSceneEngine(container, callbacks) {
         distSunAu,
         distSunKm: distSunAu * AU_KM,
         altitudeKm: body.localOrbitKm || null,
-        velocityKms: body.orbitalVelocityKms || 0,
+        velocityKms:
+          Number.isFinite(bp?.velocityKms) && bp.velocityKms > 0
+            ? Number(bp.velocityKms.toFixed(2))
+            : body.orbitalVelocityKms || 0,
       };
     }
 
@@ -2953,7 +2976,6 @@ export function createSpaceSceneEngine(container, callbacks) {
   let rafId = null;
   let lastFrameMs = performance.now();
   let lastSatPropMs = 0;
-  let lastAstroRefreshMs = 0;
   let elapsedSec = 0;
   const zeroSunVec = new THREE.Vector3(0, 0, 0);
   // Pre-allocated scratch vectors (zero per-frame GC allocations inside loop)
@@ -2991,39 +3013,27 @@ export function createSpaceSceneEngine(container, callbacks) {
     zodiacalGasVeil.material.uniforms.uTime.value = elapsedSec;
     heliosphereEnvelope.update(dtSec, elapsedSec, camera.position.length());
 
-    // 2. Refresh live ephemeris positions every 15s (when in LIVE mode) & smoothly glide when scrubbed
-    if (isLiveClock && !activeReplay && nowMs - lastAstroRefreshMs > 15000) {
-      lastAstroRefreshMs = nowMs;
-      simulationDate = new Date();
-      targetBodyPositions = computeSolarSystemPositions(simulationDate);
-      bodyLerpActive = true;
-    }
-
-    if (bodyLerpActive) {
-      const alpha = Math.min(1, dtSec * 6.5);
-      let maxDelta = 0;
-      for (const body of CELESTIAL_BODIES) {
-        const cur = bodyPositions.get(body.id);
-        const tgt = targetBodyPositions.get(body.id);
-        const g = bodyGroups.get(body.id);
-        if (!cur || !tgt || !g) continue;
-        for (let k = 0; k < 3; k += 1) {
-          const d = tgt.scene[k] - cur.scene[k];
-          if (Math.abs(d) > maxDelta) maxDelta = Math.abs(d);
-          cur.scene[k] += d * alpha;
-          cur.au[k] += (tgt.au[k] - cur.au[k]) * alpha;
+    // 2. Advance independent Keplerian planetary clock every frame (zero allocation, updated BEFORE delta-tracking!)
+    if (!activeReplay) {
+      if (simJdTarget !== null) {
+        const diffJd = simJdTarget - simJD;
+        if (Math.abs(diffJd) < 0.05) {
+          simJD = simJdTarget;
+          simJdTarget = null;
+        } else {
+          simJD += diffJd * Math.min(1, dtSec * 6.5);
         }
-        cur.distAu += (tgt.distAu - cur.distAu) * alpha;
-        g.position.set(cur.scene[0], cur.scene[1], cur.scene[2]);
+      } else if (orbitPlaying) {
+        simJD += BASE_SOLAR_DAYS_PER_SEC * throttleMultiplier * dtSec;
       }
-      if (maxDelta < 0.08) {
-        bodyPositions = targetBodyPositions;
-        bodyLerpActive = false;
-        for (const body of CELESTIAL_BODIES) {
-          const g = bodyGroups.get(body.id);
-          const p = bodyPositions.get(body.id);
-          if (g && p) g.position.set(p.scene[0], p.scene[1], p.scene[2]);
-        }
+      simulationDate = julianDateToDate(simJD);
+      updateSolarSystemPositionsInPlace(bodyPositions, simJD, elapsedSec);
+
+      for (let i = 0; i < CELESTIAL_BODIES.length; i += 1) {
+        const body = CELESTIAL_BODIES[i];
+        const g = bodyGroups.get(body.id);
+        const p = bodyPositions.get(body.id);
+        if (g && p) g.position.set(p.scene[0], p.scene[1], p.scene[2]);
       }
     }
 
@@ -3033,15 +3043,16 @@ export function createSpaceSceneEngine(container, callbacks) {
       if (p) rt.material.uniforms.uPlanetPos.value.set(p.scene[0], p.scene[1], p.scene[2]);
     }
 
-    // 3. Axial rotation of planets, independent Earth clouds & slow tumbling belts
+    // 3. Smooth capped axial rotation (respects Venus retrograde 177.4 deg & Uranus 97.8 deg tilt without strobing)
+    const spinScale = Math.min(2.2, 0.8 + throttleMultiplier * 0.45);
     for (const body of CELESTIAL_BODIES) {
       const m = bodyMeshes.get(body.id);
       if (m && body.rotationSpeed) {
-        m.rotation.y += body.rotationSpeed * dtSec;
+        m.rotation.y += body.rotationSpeed * spinScale * dtSec;
       }
     }
     if (earthCloudsMesh) {
-      earthCloudsMesh.rotation.y += 0.082 * dtSec; // slightly faster than Earth surface for realistic cloud drift
+      earthCloudsMesh.rotation.y += 0.082 * spinScale * dtSec;
     }
     mainBeltMesh.rotation.y += 0.0018 * dtSec;
     mainBeltDustPoints.rotation.y += 0.0012 * dtSec;
@@ -3438,21 +3449,22 @@ export function createSpaceSceneEngine(container, callbacks) {
 
     streakMat.opacity = streakStrength * 0.4;
 
-    // 8. Sync directional depth-cued planet orbit orientation to live orbital azimuth & gently dim close-up
+    // 8. Sync GPU trailing depth-cue uniform `uPlanetNu` (zero geometry rebuilds, exact inclined ellipse alignment!)
     const activeCamDist = camera.position.distanceTo(controls.target);
     const orbitOpacity = THREE.MathUtils.clamp((activeCamDist - 12) / 95, 0.14, 0.36);
     const spotlightBodies = activeReplay?.plan?.spotlightBodyIds || null;
     for (let i = 0; i < planetOrbitLines.length; i += 1) {
       const line = planetOrbitLines[i];
       const bp = bodyPositions.get(line.userData.bodyId);
-      if (bp) {
-        const az = Math.atan2(-bp.scene[2], bp.scene[0]);
-        if (Number.isFinite(az)) line.rotation.y = az;
+      if (bp && line.material.uniforms?.uPlanetNu) {
+        line.material.uniforms.uPlanetNu.value = bp.nu || 0;
       }
-      if (spotlightBodies) {
-        line.material.opacity = spotlightBodies.has(line.userData.bodyId) ? 0.45 : 0.04;
-      } else {
-        line.material.opacity = orbitOpacity;
+      if (line.material.uniforms?.uOpacity) {
+        line.material.uniforms.uOpacity.value = spotlightBodies
+          ? spotlightBodies.has(line.userData.bodyId)
+            ? 0.45
+            : 0.04
+          : orbitOpacity;
       }
     }
 
@@ -3603,6 +3615,7 @@ export function createSpaceSceneEngine(container, callbacks) {
     selectObjectById,
     setOrbitRingVisible,
     setSimulationDate,
+    setOrbitPlaying,
     startMissionReplay,
     setReplayPaused,
     setReplaySpeed,

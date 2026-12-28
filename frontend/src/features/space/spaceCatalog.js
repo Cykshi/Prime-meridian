@@ -1,4 +1,3 @@
-import * as Astronomy from "astronomy-engine";
 import { propagate, twoline2satrec } from "satellite.js";
 import { API_BASE_URL } from "../../services/apiClient.js";
 import {
@@ -11,6 +10,13 @@ import {
   solveKeplerEquation,
   visVivaElliptical,
 } from "../../physics/physicsConstants.js";
+import {
+  J2000_JD,
+  SOLAR_SYSTEM_ELEMENTS,
+  dateToJulianDate,
+  evalKeplerOrbitInto,
+  wrap2Pi,
+} from "../../utils/keplerOrbit.js";
 
 export { AU_KM, LD_KM, LIGHT_SPEED_KMS, EARTH_RADIUS_KM, MOON_RADIUS_KM };
 
@@ -121,7 +127,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Terrestrial Planet",
     parentId: "sun",
-    astroBody: Astronomy.Body.Mercury,
+    astroBody: "Mercury",
     radiusKm: 2439.7,
     sceneRadius: 4.0,
     orbitAu: 0.387,
@@ -138,7 +144,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Terrestrial Planet",
     parentId: "sun",
-    astroBody: Astronomy.Body.Venus,
+    astroBody: "Venus",
     radiusKm: 6051.8,
     sceneRadius: 6.8,
     orbitAu: 0.723,
@@ -155,7 +161,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Terrestrial Planet",
     parentId: "sun",
-    astroBody: Astronomy.Body.Earth,
+    astroBody: "Earth",
     radiusKm: EARTH_RADIUS_KM,
     sceneRadius: 8.5,
     orbitAu: 1.0,
@@ -190,7 +196,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Terrestrial Planet",
     parentId: "sun",
-    astroBody: Astronomy.Body.Mars,
+    astroBody: "Mars",
     radiusKm: 3389.5,
     sceneRadius: 5.8,
     orbitAu: 1.524,
@@ -243,7 +249,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Gas Giant",
     parentId: "sun",
-    astroBody: Astronomy.Body.Jupiter,
+    astroBody: "Jupiter",
     radiusKm: 69911,
     sceneRadius: 18.5,
     orbitAu: 5.204,
@@ -332,7 +338,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Ringed Gas Giant",
     parentId: "sun",
-    astroBody: Astronomy.Body.Saturn,
+    astroBody: "Saturn",
     radiusKm: 58232,
     sceneRadius: 15.8,
     hasRings: true,
@@ -442,7 +448,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Ice Giant",
     parentId: "sun",
-    astroBody: Astronomy.Body.Uranus,
+    astroBody: "Uranus",
     radiusKm: 25362,
     sceneRadius: 11.0,
     hasRings: true,
@@ -462,7 +468,7 @@ export const CELESTIAL_BODIES = [
     category: "planet",
     type: "Ice Giant",
     parentId: "sun",
-    astroBody: Astronomy.Body.Neptune,
+    astroBody: "Neptune",
     radiusKm: 24622,
     sceneRadius: 10.6,
     orbitAu: 30.047,
@@ -519,7 +525,7 @@ export const CELESTIAL_BODIES = [
     isDwarf: true,
     type: "Kuiper Belt Dwarf Planet",
     parentId: "sun",
-    astroBody: Astronomy.Body.Pluto,
+    astroBody: "Pluto",
     radiusKm: 1188.3,
     sceneRadius: 3.4,
     orbitAu: 39.48,
@@ -1578,102 +1584,150 @@ export function isSpacecraftLaunchedAt(objOrId, date) {
   return date.getTime() >= launchMs;
 }
 
+const _keplerScratch = {
+  xAu: 0,
+  yAu: 0,
+  zAu: 0,
+  rAU: 0,
+  rScene: 0,
+  sx: 0,
+  sy: 0,
+  sz: 0,
+  nu: 0,
+  E: 0,
+  M: 0,
+  velocityKms: 0,
+};
+
 /**
- * Compute real-time heliocentric & geocentric positions for all planets & moons via astronomy-engine.
- * Returns both physical AU/km coordinates (for real spaceship velocity/distance math)
- * and compressed 3D Three.js scene positions (X, Y=up, Z).
+ * Zero-allocation in-place Keplerian position updater for all Solar System planets,
+ * dwarf planets, and moons at any Julian Date `simJD`.
+ * Uses the exact same `SOLAR_SYSTEM_ELEMENTS` + `evalKeplerOrbitInto` engine as Outer Space.
  */
-export function computeSolarSystemPositions(date = new Date()) {
-  const astroTime = Astronomy.MakeTime(date);
-  const positions = new Map();
+export function updateSolarSystemPositionsInPlace(positions, simJD, visualTimeSec = 0) {
+  let sunEntry = positions.get("sun");
+  if (!sunEntry) {
+    sunEntry = { scene: [0, 0, 0], au: [0, 0, 0], distAu: 0, nu: 0, velocityKms: 0 };
+    positions.set("sun", sunEntry);
+  }
+  sunEntry.scene[0] = 0;
+  sunEntry.scene[1] = 0;
+  sunEntry.scene[2] = 0;
 
-  // Sun at origin
-  positions.set("sun", {
-    scene: [0, 0, 0],
-    au: [0, 0, 0],
-    distAu: 0,
-  });
-
-  // Compute all planets & dwarf planets (astronomy-engine HelioVector for major planets + Pluto, analytical heliocentric for Ceres/Haumea/Makemake/Eris)
-  const daysSinceJ2000 = (date.getTime() - Date.UTC(2000, 0, 1, 12, 0, 0)) / 86400000;
-  for (const body of CELESTIAL_BODIES) {
+  // 1. All 8 major planets + 5 dwarf planets via exact Kepler's 2nd & 3rd Law + Vis-Viva
+  for (let i = 0; i < CELESTIAL_BODIES.length; i += 1) {
+    const body = CELESTIAL_BODIES[i];
     if (body.category !== "planet") continue;
-    if (body.astroBody) {
-      const vec = Astronomy.HelioVector(body.astroBody, astroTime);
-      const distAu = Math.hypot(vec.x, vec.y, vec.z) || body.orbitAu;
-      const sceneR = auToSceneRadius(distAu);
-      const scale = sceneR / distAu;
-      positions.set(body.id, {
-        scene: [vec.x * scale, vec.z * scale * 0.45, -vec.y * scale],
-        au: [vec.x, vec.z, -vec.y],
-        distAu,
-      });
-    } else if (body.orbitAu > 0) {
-      const period = body.orbitalPeriodDays || 36500;
-      const lonRad =
-        ((body.helioLon0Deg || 0) * DEG2RAD) + (daysSinceJ2000 / period) * Math.PI * 2;
-      const incRad = (body.helioIncDeg || 0) * DEG2RAD;
-      const au = body.orbitAu;
-      const ax = Math.cos(lonRad) * au;
-      const az = -Math.sin(lonRad) * au;
-      const ay = Math.sin(lonRad) * Math.sin(incRad) * au * 0.45;
-      const sceneR = auToSceneRadius(au);
-      const scale = sceneR / au;
-      positions.set(body.id, {
-        scene: [ax * scale, ay * scale * 0.45, az * scale],
-        au: [ax, ay, az],
-        distAu: au,
-      });
+    const el = SOLAR_SYSTEM_ELEMENTS[body.id];
+    if (!el) continue;
+
+    evalKeplerOrbitInto(el, simJD, auToSceneRadius, _keplerScratch);
+
+    let entry = positions.get(body.id);
+    if (!entry) {
+      entry = { scene: [0, 0, 0], au: [0, 0, 0], distAu: 0, nu: 0, velocityKms: 0 };
+      positions.set(body.id, entry);
     }
+    entry.scene[0] = _keplerScratch.sx;
+    entry.scene[1] = _keplerScratch.sy;
+    entry.scene[2] = _keplerScratch.sz;
+    entry.au[0] = _keplerScratch.xAu;
+    entry.au[1] = _keplerScratch.yAu;
+    entry.au[2] = _keplerScratch.zAu;
+    entry.distAu = _keplerScratch.rAU;
+    entry.nu = _keplerScratch.nu;
+    entry.velocityKms = _keplerScratch.velocityKms;
   }
 
-  // Real-time Moon direction around Earth via Astronomy.GeoMoon
+  // 2. Moon around Earth (sidereal period 27.321661 d, inclination 5.145 deg, prograde CCW from +Y)
   const earthPos = positions.get("earth");
   const moonBody = BODY_BY_ID.get("moon");
-  const geoMoon = Astronomy.GeoMoon(astroTime);
-  const gmDist = Math.hypot(geoMoon.x, geoMoon.y, geoMoon.z) || 0.00257;
-  const moonDir = [geoMoon.x / gmDist, geoMoon.z / gmDist, -geoMoon.y / gmDist];
-  const moonSceneR = moonBody.localOrbitSceneRadius;
-  positions.set("moon", {
-    scene: [
-      earthPos.scene[0] + moonDir[0] * moonSceneR,
-      earthPos.scene[1] + moonDir[1] * moonSceneR,
-      earthPos.scene[2] + moonDir[2] * moonSceneR,
-    ],
-    au: [
-      earthPos.au[0] + geoMoon.x,
-      earthPos.au[1] + geoMoon.z,
-      earthPos.au[2] - geoMoon.y,
-    ],
-    distAu: earthPos.distAu,
-  });
+  if (earthPos && moonBody) {
+    const moonLon = wrap2Pi(
+      3.81 + ((simJD - J2000_JD) / 27.321661) * Math.PI * 2
+    );
+    const moonInc = 5.145 * DEG2RAD;
+    const moonSceneR = moonBody.localOrbitSceneRadius;
+    const lx = Math.cos(moonLon) * moonSceneR;
+    const lz = -Math.sin(moonLon) * moonSceneR;
+    const ly = Math.sin(moonLon) * Math.sin(moonInc) * moonSceneR;
+    const moonAuDist = 384400 / AU_KM;
 
-  // Analytical moons around Mars, Jupiter & Saturn (continuous orbital motion)
-  const hoursSinceEpoch = date.getTime() / 3600000;
-  for (const body of CELESTIAL_BODIES) {
+    let mEntry = positions.get("moon");
+    if (!mEntry) {
+      mEntry = { scene: [0, 0, 0], au: [0, 0, 0], distAu: 0, nu: 0, velocityKms: 1.022 };
+      positions.set("moon", mEntry);
+    }
+    mEntry.scene[0] = earthPos.scene[0] + lx;
+    mEntry.scene[1] = earthPos.scene[1] + ly;
+    mEntry.scene[2] = earthPos.scene[2] + lz;
+    mEntry.au[0] = earthPos.au[0] + Math.cos(moonLon) * moonAuDist;
+    mEntry.au[1] = earthPos.au[1] + Math.sin(moonLon) * Math.sin(moonInc) * moonAuDist;
+    mEntry.au[2] = earthPos.au[2] - Math.sin(moonLon) * moonAuDist;
+    mEntry.distAu = earthPos.distAu;
+    mEntry.nu = moonLon;
+    mEntry.velocityKms = 1.022;
+  }
+
+  // 3. Moons around Mars, Jupiter, Saturn, Neptune, Pluto, Haumea, Makemake & Eris
+  // Smooth continuous prograde (or retrograde for Triton) motion capped to avoid high-speed strobing
+  const daysSinceJ2000 = simJD - J2000_JD;
+  for (let i = 0; i < CELESTIAL_BODIES.length; i += 1) {
+    const body = CELESTIAL_BODIES[i];
     if (body.category !== "moons" || body.id === "moon") continue;
     const parent = positions.get(body.parentId);
     if (!parent) continue;
-    const angle =
-      (body.phase0 || 0) + (hoursSinceEpoch / (body.periodHours || 48)) * Math.PI * 2;
+
+    const periodHours = body.periodHours || 48;
+    const dirSign = periodHours < 0 ? -1 : 1;
+    const absPeriodDays = Math.abs(periodHours) / 24;
+    // Cap very short moon orbital rates visually so Galilean/Martian moons glide readably instead of strobing
+    const visualAngle =
+      absPeriodDays < 4.5 && visualTimeSec > 0
+        ? (body.phase0 || 0) +
+          dirSign * (visualTimeSec / Math.max(4.5, absPeriodDays * 4.2)) * Math.PI * 2
+        : (body.phase0 || 0) + (daysSinceJ2000 / (periodHours / 24)) * Math.PI * 2;
+
+    const angle = wrap2Pi(visualAngle);
     const inc = (body.inclinationDeg || 0) * DEG2RAD;
     const r = body.localOrbitSceneRadius;
     const lx = Math.cos(angle) * r;
     const lz = -Math.sin(angle) * r;
     const ly = Math.sin(angle) * Math.sin(inc) * r;
     const auOffset = (body.localOrbitKm || 500000) / AU_KM;
-    positions.set(body.id, {
-      scene: [parent.scene[0] + lx, parent.scene[1] + ly, parent.scene[2] + lz],
-      au: [
-        parent.au[0] + Math.cos(angle) * auOffset,
-        parent.au[1] + Math.sin(angle) * Math.sin(inc) * auOffset,
-        parent.au[2] - Math.sin(angle) * auOffset,
-      ],
-      distAu: parent.distAu,
-    });
+
+    let entry = positions.get(body.id);
+    if (!entry) {
+      entry = {
+        scene: [0, 0, 0],
+        au: [0, 0, 0],
+        distAu: 0,
+        nu: 0,
+        velocityKms: body.orbitalVelocityKms || 0,
+      };
+      positions.set(body.id, entry);
+    }
+    entry.scene[0] = parent.scene[0] + lx;
+    entry.scene[1] = parent.scene[1] + ly;
+    entry.scene[2] = parent.scene[2] + lz;
+    entry.au[0] = parent.au[0] + Math.cos(angle) * auOffset;
+    entry.au[1] = parent.au[1] + Math.sin(angle) * Math.sin(inc) * auOffset;
+    entry.au[2] = parent.au[2] - Math.sin(angle) * auOffset;
+    entry.distAu = parent.distAu;
+    entry.nu = angle;
+    entry.velocityKms = body.orbitalVelocityKms || 0;
   }
 
   return positions;
+}
+
+/**
+ * Compute heliocentric & local moon positions for all bodies at a Date (or Julian Date).
+ */
+export function computeSolarSystemPositions(dateOrJd = new Date()) {
+  const simJD =
+    typeof dateOrJd === "number" ? dateOrJd : dateToJulianDate(dateOrJd);
+  return updateSolarSystemPositionsInPlace(new Map(), simJD, 0);
 }
 
 /**

@@ -817,7 +817,30 @@ export function computeCosmicState(deltaYears = 0, outcome = "merger") {
 }
 
 /**
- * Plain-English live phase & explanation for the compact bottom-right status card.
+ * Hero Epoch display string matching the Cosmic Epoch / Prehistoric style
+ * (e.g., "Today", "+650 million years", "+4.5 billion years").
+ */
+export function formatHeroEpochText(deltaYears) {
+  if (!Number.isFinite(deltaYears) || Math.abs(deltaYears) < 1e4) {
+    return "Today";
+  }
+  const absY = Math.abs(deltaYears);
+  const sign = deltaYears > 0 ? "+" : "−";
+  if (absY >= 1e9) {
+    const b = absY / 1e9;
+    const str = b >= 10 ? b.toFixed(1) : b.toFixed(1);
+    return `${sign}${str} billion years`;
+  }
+  if (absY >= 1e6) {
+    const m = absY / 1e6;
+    const str = m >= 10 ? Math.round(m).toString() : m.toFixed(1);
+    return `${sign}${str} million years`;
+  }
+  return `${sign}${Math.round(absY / 1e3)} thousand years`;
+}
+
+/**
+ * Plain-English live phase, descriptor & narrative for the frameless Epoch-style readout.
  * Pulls stretch ((a - 1) * 100) and T_CMB (T_CMB0 / a) directly from the exact physics state.
  */
 export function buildCosmicStatus(state) {
@@ -825,15 +848,19 @@ export function buildCosmicStatus(state) {
   const deltaGyr = deltaYears / 1e9;
   const isFlyby = state?.outcome === "flyby";
   const pctRaw = state?.expansionPercent ?? 0;
-  const stretch = pctRaw < 1 ? pctRaw.toFixed(1) : pctRaw.toFixed(1);
+  const stretch = pctRaw.toFixed(1);
   const tcmb = (state?.cmbTempK ?? COSMO_PARAMS.T_CMB0).toFixed(2);
   const epochLabel = `+${deltaGyr.toFixed(2)}B yrs`;
+  const heroEpoch = formatHeroEpochText(deltaYears);
 
   if (deltaYears < 1e4) {
     return {
       phaseKey: "today",
       phaseLabel: "TODAY",
+      phaseTitle: "Today",
+      phaseDescriptor: "13.8B yrs after the Big Bang",
       epochLabel: "+0.00B yrs",
+      heroEpoch,
       accent: "violet",
       text: "Viewing today — 13.8B yrs after the Big Bang. Hit Play to watch the Local Group evolve and distant galaxies drift apart.",
     };
@@ -842,7 +869,10 @@ export function buildCosmicStatus(state) {
     return {
       phaseKey: "early-approach",
       phaseLabel: "APPROACH",
+      phaseTitle: "Approach",
+      phaseDescriptor: "Andromeda closing in",
       epochLabel,
+      heroEpoch,
       accent: "emerald",
       text: `Andromeda is heading toward us (~110 km/s radial). The LMC and SMC are spiraling closer to the Milky Way while distant galaxies stretch +${stretch}% apart.`,
     };
@@ -851,7 +881,10 @@ export function buildCosmicStatus(state) {
     return {
       phaseKey: "magellanic-accretion",
       phaseLabel: "HALO ACCRETION",
+      phaseTitle: "Halo Accretion",
+      phaseDescriptor: "Magellanic Clouds merging in",
       epochLabel,
+      heroEpoch,
       accent: "amber",
       text: `The LMC and SMC sink into the Milky Way halo and begin blending in. Andromeda keeps closing in as deep space stretches +${stretch}%.`,
     };
@@ -860,7 +893,10 @@ export function buildCosmicStatus(state) {
     return {
       phaseKey: "fast-approach",
       phaseLabel: "CLOSING FAST",
+      phaseTitle: "Approach",
+      phaseDescriptor: "Andromeda & M33 closing fast",
       epochLabel,
+      heroEpoch,
       accent: "emerald",
       text: `Andromeda (with M33 orbiting it) closes fast toward the Milky Way. Distant galaxies are +${stretch}% farther apart and cosmic background heat has cooled to ${tcmb} K.`,
     };
@@ -869,8 +905,11 @@ export function buildCosmicStatus(state) {
     return {
       phaseKey: isFlyby ? "first-pass-flyby" : "first-pass-merger",
       phaseLabel: "FIRST PASS",
+      phaseTitle: "First Pass",
+      phaseDescriptor: isFlyby ? "Wide gravitational fly-by" : "Closest tidal swing-by",
       epochLabel,
-      accent: "emerald",
+      heroEpoch,
+      accent: isFlyby ? "sky" : "amber",
       text: isFlyby
         ? "First close pass — both galaxies avoid a tight collision and start curving apart along wide paths."
         : "First close pass (~0.33M ly). Gravity distorts both spiral galaxies before pulling them back for a second approach.",
@@ -879,8 +918,11 @@ export function buildCosmicStatus(state) {
   if (deltaGyr < 7.0) {
     return {
       phaseKey: isFlyby ? "post-flyby" : "swing-back",
-      phaseLabel: isFlyby ? "PULLING APART" : "SWING BACK",
+      phaseLabel: isFlyby ? "FLY-BY" : "SWING BACK",
+      phaseTitle: isFlyby ? "Fly-by" : "Second Approach",
+      phaseDescriptor: isFlyby ? "Wide spiral separation" : "Halo friction pulls M31 back",
       epochLabel,
+      heroEpoch,
       accent: isFlyby ? "sky" : "amber",
       text: isFlyby
         ? `Milky Way and Andromeda pull apart after their fly-by while deep space stretches +${stretch}%.`
@@ -890,9 +932,12 @@ export function buildCosmicStatus(state) {
   if (deltaGyr < 8.2) {
     return {
       phaseKey: isFlyby ? "separating" : "merging",
-      phaseLabel: isFlyby ? "SEPARATING" : "MERGING",
+      phaseLabel: isFlyby ? "FLY-BY" : "MERGER",
+      phaseTitle: isFlyby ? "Fly-by" : "Merger",
+      phaseDescriptor: isFlyby ? "Distinct spirals receding" : "Coalescing into Milkomeda",
       epochLabel,
-      accent: isFlyby ? "sky" : "amber",
+      heroEpoch,
+      accent: isFlyby ? "sky" : "violet",
       text: isFlyby
         ? `Both galaxies continue separating as distinct spirals while cosmic expansion pushes distant galaxies +${stretch}% farther away.`
         : "Milky Way and Andromeda merge into one larger elliptical galaxy (preview of the ~7.6B yr median merging scenario).",
@@ -900,9 +945,12 @@ export function buildCosmicStatus(state) {
   }
   return {
     phaseKey: isFlyby ? "drifting-apart" : "elliptical-remnant",
-    phaseLabel: isFlyby ? "DRIFTING APART" : "REMNANT",
+    phaseLabel: isFlyby ? "FLY-BY" : "MERGER",
+    phaseTitle: isFlyby ? "Fly-by" : "Merger",
+    phaseDescriptor: isFlyby ? "Wide spiral separation" : "Elliptical remnant",
     epochLabel,
-    accent: isFlyby ? "violet" : "amber",
+    heroEpoch,
+    accent: isFlyby ? "sky" : "violet",
     text: isFlyby
       ? `Separate galaxies drift apart as cosmic expansion stretches deep space +${stretch}% (${tcmb} K CMB).`
       : `The merged galaxy settles into a rounder elliptical shape while unbound galaxies sit +${stretch}% farther apart (${tcmb} K CMB).`,

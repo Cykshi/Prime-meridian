@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
-  Cloud,
   Compass,
   Crosshair,
   Gauge,
@@ -16,6 +15,7 @@ import {
   Navigation,
   Network,
   Plus,
+  Route,
   Search,
   Sparkles,
   Star,
@@ -108,7 +108,7 @@ const LAYER_TOGGLES = [
   { id: "stars", label: "Stars", Icon: Star },
   { id: "labels", label: "Labels", Icon: Tag },
   { id: "habitableZone", label: "Green Belt", Icon: Leaf, isHz: true },
-  { id: "nebulae", label: "Nebulae", Icon: Cloud },
+  { id: "tracks", label: "Tracks", Icon: Route },
   { id: "cosmicWeb", label: "Cosmic Web", Icon: Network },
 ];
 
@@ -190,7 +190,6 @@ function OuterSpacePage() {
   const [cosmicOutcome, setCosmicOutcome] = useState("merger");
   const [cosmicPlaying, setCosmicPlaying] = useState(false);
   const [epochPanelOpen, setEpochPanelOpen] = useState(false);
-  const [statusCardOpen, setStatusCardOpen] = useState(true);
   const cosmicJumpRafRef = useRef(null);
   const cosmicDeltaRef = useRef(0);
   const cosmicState = useMemo(
@@ -202,7 +201,7 @@ function OuterSpacePage() {
     stars: true,
     labels: true,
     habitableZone: true,
-    nebulae: true,
+    tracks: false,
     cosmicWeb: true,
   });
 
@@ -327,12 +326,6 @@ function OuterSpacePage() {
   useEffect(() => {
     engineRef.current?.setCosmicOutcome(cosmicOutcome);
   }, [cosmicOutcome]);
-
-  useEffect(() => {
-    engineRef.current?.setCosmicVisualsActive(
-      epochPanelOpen || cosmicPlaying || cosmicDeltaYears > 0
-    );
-  }, [epochPanelOpen, cosmicPlaying, cosmicDeltaYears]);
 
   const cancelCosmicJump = useCallback(() => {
     if (cosmicJumpRafRef.current !== null) {
@@ -1130,11 +1123,11 @@ function OuterSpacePage() {
         onReset={handleCosmicReset}
       />
 
-      {/* Compact Bottom-Right Live Status Card ("What's Happening") */}
+      {/* Frameless Floating Epoch Readout (hidden at Today / idle; fades in on Play) */}
       <CosmicStatusCard
         cosmicState={cosmicState}
-        isOpen={statusCardOpen}
-        onToggleOpen={setStatusCardOpen}
+        deltaYears={cosmicDeltaYears}
+        isPlaying={cosmicPlaying}
         rightDrawerOpen={!panelCollapsed}
         hidden={
           Boolean(bhTelemetry?.active) ||

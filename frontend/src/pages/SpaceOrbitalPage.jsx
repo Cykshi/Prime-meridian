@@ -289,6 +289,7 @@ function SpaceOrbitalPage() {
     progress: 1,
   });
   const [throttleId, setThrottleId] = useState("cruise");
+  const [orbitPlaying, setOrbitPlaying] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
 
   // Universal top search & right-side collapsible panel controls
@@ -560,6 +561,7 @@ function SpaceOrbitalPage() {
 
   const handleSelectEphemerisDate = useCallback((nextDate, focusId = null) => {
     setSimDate(nextDate);
+    setOrbitPlaying(!nextDate);
     engineRef.current?.setSimulationDate(nextDate);
     if (nextDate && selectedId && !isSpacecraftLaunchedAt(selectedId, nextDate)) {
       setSelectedId(null);
@@ -568,6 +570,14 @@ function SpaceOrbitalPage() {
       engineRef.current?.flyTo(focusId);
     }
   }, [selectedId]);
+
+  const handleToggleOrbitPlay = useCallback(() => {
+    setOrbitPlaying((prev) => {
+      const next = !prev;
+      engineRef.current?.setOrbitPlaying(next);
+      return next;
+    });
+  }, []);
 
   const handleStartMissionReplay = useCallback((obj) => {
     if (!obj) return;
@@ -1581,8 +1591,22 @@ function SpaceOrbitalPage() {
               </button>
             </div>
 
-            {/* Speed Selector: CRUISE / FAST / WARP */}
+            {/* Orbital Play/Pause + Speed Selector: CRUISE / FAST / WARP */}
             <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-white/[0.08] bg-black/35 p-0.5">
+              <button
+                type="button"
+                onClick={handleToggleOrbitPlay}
+                aria-label={orbitPlaying ? "Pause planetary orbits" : "Play planetary orbits"}
+                title={orbitPlaying ? "Pause orbital motion" : "Resume orbital motion"}
+                style={orbitPlaying ? ACTIVE_PILL : undefined}
+                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+                  orbitPlaying
+                    ? "text-sky-200"
+                    : "border-transparent text-slate-400 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                {orbitPlaying ? <Pause size={11} /> : <Play size={11} />}
+              </button>
               {THROTTLE_OPTIONS.map((opt) => {
                 const active = throttleId === opt.id;
                 return (
@@ -1591,7 +1615,7 @@ function SpaceOrbitalPage() {
                     type="button"
                     onClick={() => handleThrottleChange(opt)}
                     style={active ? ACTIVE_PILL : undefined}
-                    className={`rounded-lg border px-2 py-1 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
+                    className={`cursor-pointer rounded-lg border px-2 py-1 font-mono text-[9.5px] font-semibold tracking-wider transition-colors ${
                       active
                         ? "text-sky-100"
                         : "border-transparent text-slate-400 hover:text-white"

@@ -19,6 +19,12 @@ import {
   sampleGalaxyPathScene,
 } from "../../utils/cosmologyPhysics.js";
 import {
+  J2000_JD,
+  computeExoSystemDaysPerSec,
+  evalKeplerOrbitInto,
+  sampleKeplerOrbitCurve,
+} from "../../utils/keplerOrbit.js";
+import {
   createBlackHoleObject,
   createCircularStarPointTexture,
   createCosmicWebObject,
@@ -47,26 +53,15 @@ function createRng(seedInit) {
   };
 }
 
-function buildHairlineOrbit(
-  semiMajor,
+function buildKeplerHairlineOrbit(
+  el,
+  mapFn,
   colorHex = "#cbd5e1",
-  opacity = 0.2,
-  eccentricity = 0,
-  incRad = 0
+  opacity = 0.2
 ) {
-  const e = Math.max(0, Math.min(0.62, Number(eccentricity) || 0));
-  const p = semiMajor * (1 - e * e);
-  const cosInc = Math.cos(incRad);
-  const sinInc = Math.sin(incRad);
-  const pts = [];
-  for (let i = 0; i <= 112; i += 1) {
-    const a = (i / 112) * Math.PI * 2;
-    const r = p / (1 + e * Math.cos(a));
-    const x = Math.cos(a) * r;
-    const zFlat = -Math.sin(a) * r;
-    pts.push(new THREE.Vector3(x, zFlat * sinInc, zFlat * cosInc));
-  }
-  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const sampled = sampleKeplerOrbitCurve(el, mapFn, 160);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(sampled.positions, 3));
   const mat = new THREE.LineBasicMaterial({
     color: colorHex,
     transparent: true,
@@ -214,6 +209,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     stars: true,
     labels: true,
     nebulae: true,
+    tracks: false,
     blackHoles: true,
     galaxies: true,
     cosmicWeb: true,
@@ -487,14 +483,70 @@ export function createOuterSpaceEngine(container, callbacks) {
     }
   }
 
+  // Real orbital periods (days) & eccentricities for flagship exoplanet systems (Kepler's 2nd & 3rd Law)
+  const FLAGSHIP_EXO_PERIODS_DAYS = {
+    "proxima-b": { periodDays: 11.186, e: 0.02, aAU: 0.0485 },
+    "trappist-1b": { periodDays: 1.5109, e: 0.0062, aAU: 0.01154 },
+    "trappist-1c": { periodDays: 2.4219, e: 0.0065, aAU: 0.0158 },
+    "trappist-1d": { periodDays: 4.0492, e: 0.0084, aAU: 0.02227 },
+    "trappist-1e": { periodDays: 6.101, e: 0.0051, aAU: 0.02925 },
+    "trappist-1f": { periodDays: 9.2075, e: 0.0101, aAU: 0.03849 },
+    "trappist-1g": { periodDays: 12.3524, e: 0.0021, aAU: 0.04683 },
+    "trappist-1h": { periodDays: 18.7679, e: 0.0057, aAU: 0.06189 },
+    "kepler-186f": { periodDays: 129.944, e: 0.04, aAU: 0.432 },
+    "hd-189733b": { periodDays: 2.2186, e: 0.004, aAU: 0.031 },
+  };
+  const flagshipDaysPerSecByHost = new Map();
+  {
+    const byHost = new Map();
+    for (const obj of OUTER_SPACE_OBJECTS) {
+      if (!obj.orbitRadius || !obj.parentId) continue;
+      const spec = FLAGSHIP_EXO_PERIODS_DAYS[obj.id];
+      const pd = spec?.periodDays || obj.orbitPeriodSec || 40;
+      if (!byHost.has(obj.parentId)) byHost.set(obj.parentId, []);
+      byHost.get(obj.parentId).push({ periodDays: pd });
+    }
+    for (const [hid, list] of byHost.entries()) {
+      flagshipDaysPerSecByHost.set(hid, computeExoSystemDaysPerSec(list));
+    }
+  }
+
+  const exoKeplerScratch = {
+    xAu: 0,
+    yAu: 0,
+    zAu: 0,
+    rAU: 0,
+    rScene: 0,
+    sx: 0,
+    sy: 0,
+    sz: 0,
+    nu: 0,
+    E: 0,
+    M: 0,
+    velocityKms: 0,
+  };
+
   // Second pass: construct orbiting exoplanets & binary companions (TRAPPIST-1b..1h, Proxima b, Kepler-186f, HD 189733b, Sirius B)
   for (const obj of OUTER_SPACE_OBJECTS) {
     if (!obj.orbitRadius || !obj.parentId) continue;
     const parentEntry = objectRegistry.get(obj.parentId);
     if (!parentEntry) continue;
 
-    // Clean hairline orbit around host star
-    const orbitLine = buildHairlineOrbit(obj.orbitRadius, "#cbd5e1", 0.22);
+    const fSpec = FLAGSHIP_EXO_PERIODS_DAYS[obj.id];
+    const keplerEl = {
+      aAU: fSpec?.aAU || obj.orbitRadius,
+      e: fSpec?.e || 0,
+      incRad: 0,
+      raanRad: 0,
+      argPeriRad: 0,
+      M0Rad: obj.orbitPhase || 0,
+      periodDays: fSpec?.periodDays || obj.orbitPeriodSec || 40,
+      epochJD: J2000_JD,
+    };
+    const linearRatio = obj.orbitRadius / keplerEl.aAU;
+    const mapFlagshipAu = (rAU) => rAU * linearRatio;
+
+    const orbitLine = buildKeplerHairlineOrbit(keplerEl, mapFlagshipAu, "#cbd5e1", 0.22);
     parentEntry.group.add(orbitLine);
 
     const built =
@@ -510,17 +562,14 @@ export function createOuterSpaceEngine(container, callbacks) {
       }
     }
 
-    const r = obj.orbitRadius;
-    const ang = obj.orbitPhase || 0;
-    const lx = Math.cos(ang) * r;
-    const lz = -Math.sin(ang) * r;
-    built.group.position.set(lx, 0, lz);
+    evalKeplerOrbitInto(keplerEl, J2000_JD, mapFlagshipAu, exoKeplerScratch);
+    built.group.position.set(exoKeplerScratch.sx, exoKeplerScratch.sy, exoKeplerScratch.sz);
     parentEntry.group.add(built.group);
 
     const worldPos = new THREE.Vector3(
-      parentEntry.worldPos.x + lx,
-      parentEntry.worldPos.y,
-      parentEntry.worldPos.z + lz
+      parentEntry.worldPos.x + exoKeplerScratch.sx,
+      parentEntry.worldPos.y + exoKeplerScratch.sy,
+      parentEntry.worldPos.z + exoKeplerScratch.sz
     );
     const entry = {
       obj,
@@ -530,6 +579,12 @@ export function createOuterSpaceEngine(container, callbacks) {
       parentPos: parentEntry.worldPos,
       worldPos,
       orbitLine,
+      keplerEl,
+      mapAu: mapFlagshipAu,
+      daysPerSec: flagshipDaysPerSecByHost.get(obj.parentId) || 1.0,
+      starPosMaterials: built.materials
+        ? built.materials.filter((m) => m.uniforms?.uStarWorldPos)
+        : [],
       layerKey: "stars",
     };
     objectRegistry.set(obj.id, entry);
@@ -650,7 +705,7 @@ export function createOuterSpaceEngine(container, callbacks) {
   const m31PathMat = new THREE.LineDashedMaterial({
     color: "#34d399",
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.44,
     dashSize: 64,
     gapSize: 36,
     depthWrite: false,
@@ -664,7 +719,7 @@ export function createOuterSpaceEngine(container, callbacks) {
   const m33PathMat = new THREE.LineBasicMaterial({
     color: "#2dd4bf",
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.28,
     depthWrite: false,
   });
   const lmcPathMat = new THREE.LineBasicMaterial({
@@ -676,7 +731,7 @@ export function createOuterSpaceEngine(container, callbacks) {
   const smcPathMat = new THREE.LineBasicMaterial({
     color: "#94a3b8",
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.24,
     depthWrite: false,
   });
   const externalTrailMat = new THREE.LineBasicMaterial({
@@ -689,7 +744,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     map: circularStarTex,
     color: "#c4b5fd",
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.68,
     depthWrite: false,
   });
 
@@ -701,10 +756,15 @@ export function createOuterSpaceEngine(container, callbacks) {
 
   function buildPathLineFromSampler(galaxyId, outcome, mat, opts, dashed = false) {
     const samples = sampleGalaxyPathScene(galaxyId, outcome, opts);
-    const pts = samples.map(
+    const rawPts = samples.map(
       (s) => new THREE.Vector3(s.posScene[0], s.posScene[1], s.posScene[2])
     );
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    // Smooth centripetal Catmull-Rom resampling eliminates polygonal kinks while passing directly through precomputed points
+    const smoothPts =
+      rawPts.length >= 4
+        ? new THREE.CatmullRomCurve3(rawPts, false, "centripetal").getPoints(260)
+        : rawPts;
+    const geo = new THREE.BufferGeometry().setFromPoints(smoothPts);
     const line = new THREE.Line(geo, mat);
     if (dashed) line.computeLineDistances();
     line.renderOrder = 6;
@@ -724,21 +784,21 @@ export function createOuterSpaceEngine(container, callbacks) {
     disposeLineRef(lmcPathLine);
     disposeLineRef(smcPathLine);
 
-    m31PathLine = buildPathLineFromSampler("andromeda", outcome, m31PathMat, { samples: 96 }, true);
-    mwPathLine = buildPathLineFromSampler("milky-way", outcome, mwPathMat, { samples: 64 }, false);
-    m33PathLine = buildPathLineFromSampler("triangulum", outcome, m33PathMat, { samples: 96 }, false);
+    m31PathLine = buildPathLineFromSampler("andromeda", outcome, m31PathMat, { samples: 200 }, true);
+    mwPathLine = buildPathLineFromSampler("milky-way", outcome, mwPathMat, { samples: 120 }, false);
+    m33PathLine = buildPathLineFromSampler("triangulum", outcome, m33PathMat, { samples: 200 }, false);
     lmcPathLine = buildPathLineFromSampler(
       "lmc",
       outcome,
       lmcPathMat,
-      { minYears: 0, maxYears: 2.4e9, samples: 72 },
+      { minYears: 0, maxYears: 2.4e9, samples: 160 },
       false
     );
     smcPathLine = buildPathLineFromSampler(
       "smc",
       outcome,
       smcPathMat,
-      { minYears: 0, maxYears: 2.4e9, samples: 72 },
+      { minYears: 0, maxYears: 2.4e9, samples: 160 },
       false
     );
 
@@ -790,7 +850,6 @@ export function createOuterSpaceEngine(container, callbacks) {
 
   let currentCosmicDeltaYears = 0;
   let currentCosmicOutcome = "merger";
-  let cosmicVisualsForced = false;
   let cosmicStateCache = computeCosmicState(0, "merger");
 
   function setCosmicDeltaYears(deltaYears) {
@@ -807,10 +866,6 @@ export function createOuterSpaceEngine(container, callbacks) {
     currentCosmicOutcome = next;
     cosmicStateCache = computeCosmicState(currentCosmicDeltaYears, currentCosmicOutcome);
     rebuildLocalGroupPaths(currentCosmicOutcome);
-  }
-
-  function setCosmicVisualsActive(active) {
-    cosmicVisualsForced = Boolean(active);
   }
 
   // Register floating 3D name tags for all flagship objects (shown ONLY when `Labels` is toggled ON)
@@ -1096,24 +1151,48 @@ export function createOuterSpaceEngine(container, callbacks) {
       sysRoot.add(dynamicHzRing);
     }
 
-    // 3. Mount EVERY confirmed exoplanet in this star system on hairline Keplerian elliptical orbits
+    // 3. Mount EVERY confirmed exoplanet in this star system on exact Keplerian elliptical orbits
+    const dynDaysPerSec = computeExoSystemDaysPerSec(planets);
+    const hostMassSolar = Number(rawSystem?.sm) > 0 ? Number(rawSystem.sm) : 1.0;
+
     for (let i = 0; i < planets.length; i += 1) {
       const plObj = planets[i];
       if (objectRegistry.has(plObj.id)) continue; // Already mounted statically as a flagship planet!
 
-      const ecc = Math.max(0, Math.min(0.62, Number(plObj.eccentricity) || 0));
+      const ecc = Math.max(0, Math.min(0.95, Number(plObj.eccentricity) || 0));
       const incRad = Number.isFinite(plObj.inclinationDeg)
-        ? THREE.MathUtils.clamp(((plObj.inclinationDeg - 90) * Math.PI) / 180, -0.26, 0.26)
-        : ((i % 3) - 1) * 0.035;
+        ? THREE.MathUtils.clamp(((plObj.inclinationDeg - 90) * Math.PI) / 180, -0.28, 0.28)
+        : 0;
+      const aAU =
+        Number.isFinite(plObj.semiMajorAxisAu) && plObj.semiMajorAxisAu > 0
+          ? plObj.semiMajorAxisAu
+          : plObj.orbitRadius;
+      const keplerEl = {
+        aAU,
+        e: ecc,
+        incRad,
+        raanRad: 0,
+        argPeriRad: 0,
+        M0Rad: plObj.orbitPhase || 0,
+        periodDays:
+          Number.isFinite(plObj.orbitalPeriodDays) && plObj.orbitalPeriodDays > 0
+            ? plObj.orbitalPeriodDays
+            : null,
+        hostMassSolar,
+        epochJD: J2000_JD,
+      };
+      const mapPlanetAu =
+        Number.isFinite(plObj.semiMajorAxisAu) && plObj.semiMajorAxisAu > 0 && orbitMapper
+          ? orbitMapper.mapAu
+          : (r) => r;
 
       const orbitColor = plObj.inHabitableZone ? "#34d399" : "#cbd5e1";
       const orbitOpacity = plObj.inHabitableZone ? 0.36 : 0.22;
-      const orbitLine = buildHairlineOrbit(
-        plObj.orbitRadius,
+      const orbitLine = buildKeplerHairlineOrbit(
+        keplerEl,
+        mapPlanetAu,
         orbitColor,
-        orbitOpacity,
-        ecc,
-        incRad
+        orbitOpacity
       );
       sysRoot.add(orbitLine);
 
@@ -1124,21 +1203,14 @@ export function createOuterSpaceEngine(container, callbacks) {
         }
       }
 
-      const ang = plObj.orbitPhase || 0;
-      const pSemi = plObj.orbitRadius * (1 - ecc * ecc);
-      const rNow = pSemi / (1 + ecc * Math.cos(ang));
-      const lx = Math.cos(ang) * rNow;
-      const zFlat = -Math.sin(ang) * rNow;
-      const ly = zFlat * Math.sin(incRad);
-      const lz = zFlat * Math.cos(incRad);
-
-      built.group.position.set(lx, ly, lz);
+      evalKeplerOrbitInto(keplerEl, J2000_JD, mapPlanetAu, exoKeplerScratch);
+      built.group.position.set(exoKeplerScratch.sx, exoKeplerScratch.sy, exoKeplerScratch.sz);
       sysRoot.add(built.group);
 
       const worldPos = new THREE.Vector3(
-        hostWorldPos.x + lx,
-        hostWorldPos.y + ly,
-        hostWorldPos.z + lz
+        hostWorldPos.x + exoKeplerScratch.sx,
+        hostWorldPos.y + exoKeplerScratch.sy,
+        hostWorldPos.z + exoKeplerScratch.sz
       );
       const entry = {
         obj: plObj,
@@ -1148,8 +1220,12 @@ export function createOuterSpaceEngine(container, callbacks) {
         parentPos: hostWorldPos,
         worldPos,
         orbitLine,
-        ecc,
-        incRad,
+        keplerEl,
+        mapAu: mapPlanetAu,
+        daysPerSec: dynDaysPerSec,
+        starPosMaterials: built.materials
+          ? built.materials.filter((m) => m.uniforms?.uStarWorldPos)
+          : [],
         layerKey: "stars",
       };
       objectRegistry.set(plObj.id, entry);
@@ -1580,7 +1656,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     if (!next) return;
     if (typeof next.stars === "boolean") userLayerPrefs.stars = next.stars;
     if (typeof next.labels === "boolean") userLayerPrefs.labels = next.labels;
-    if (typeof next.nebulae === "boolean") userLayerPrefs.nebulae = next.nebulae;
+    if (typeof next.tracks === "boolean") userLayerPrefs.tracks = next.tracks;
     if (typeof next.blackHoles === "boolean") userLayerPrefs.blackHoles = next.blackHoles;
     if (typeof next.galaxies === "boolean") userLayerPrefs.galaxies = next.galaxies;
     if (typeof next.cosmicWeb === "boolean") userLayerPrefs.cosmicWeb = next.cosmicWeb;
@@ -1767,6 +1843,7 @@ export function createOuterSpaceEngine(container, callbacks) {
   let lastFrameMs = performance.now();
   let lastLabelDeclutterMs = 0;
   let elapsedSec = 0;
+  let exoElapsedSec = 0;
   const tmpCamLocal = new THREE.Vector3();
   // Reusable zero-allocation label decluttering scratch arrays
   const labelCandidates = [];
@@ -1976,48 +2053,49 @@ export function createOuterSpaceEngine(container, callbacks) {
       unboundTintMaterials[i].copy(tmpTintColor);
     }
 
-    // Hide/fade trajectory lines cleanly when zoomed deep inside SOLAR SYSTEM or tight inside a single star!
+    // Hide galaxy trajectories whenever `Tracks` is OFF or zoomed deep inside SOLAR SYSTEM / a single star!
     const camOriginDist = camera.position.distanceTo(mwPosSceneVec);
     const solCamDist = solEntry ? camera.position.distanceTo(solEntry.worldPos) : Infinity;
     const isTightInsideStarOrSol =
       activeStarSystemHostId !== null || solCamDist < 240 || camOriginDist < 720;
-    const showCosmicGuides =
-      !isTightInsideStarOrSol &&
-      (cosmicVisualsForced || currentCosmicDeltaYears > 0 || camOriginDist > 1950);
-    cosmicVisualsGroup.visible = showCosmicGuides;
+    const showCosmicTracks = Boolean(userLayerPrefs.tracks) && !isTightInsideStarOrSol;
+    cosmicVisualsGroup.visible = showCosmicTracks;
 
     cosmicWebMesh.scale.setScalar(scaleFactor);
     if (cosmicWebMesh.userData?.lineMat) {
       cosmicWebMesh.userData.lineMat.color
         .copy(baseWebLineColor)
         .lerp(redshiftWarmTint, redshiftFrac * 0.45);
-      cosmicWebMesh.userData.lineMat.opacity = showCosmicGuides ? 0.1 : 0.06;
+      cosmicWebMesh.userData.lineMat.opacity = 0.025;
     }
     if (cosmicWebMesh.userData?.ptMat) {
       cosmicWebMesh.userData.ptMat.color
         .copy(baseWebPtColor)
         .lerp(redshiftWarmTint, redshiftFrac * 0.5);
-      cosmicWebMesh.userData.ptMat.opacity = showCosmicGuides ? 0.34 : 0.24;
+      cosmicWebMesh.userData.ptMat.opacity = showCosmicTracks ? 0.30 : 0.22;
     }
 
-    // 4. Update orbiting exoplanets (static flagship + dynamically mounted NASA star system)
+    // 4. Independent Keplerian planetary clock for exoplanets (completely decoupled from Cosmic Time Machine!)
+    exoElapsedSec += dtSec * throttleMultiplier;
     for (let i = 0; i < orbitingBodies.length; i += 1) {
       const entry = orbitingBodies[i];
       const o = entry.obj;
-      const ang = (o.orbitPhase || 0) + (elapsedSec / (o.orbitPeriodSec || 40)) * Math.PI * 2;
-      const lx = Math.cos(ang) * o.orbitRadius;
-      const lz = -Math.sin(ang) * o.orbitRadius;
-      entry.group.position.set(lx, 0, lz);
+      const simJD = J2000_JD + exoElapsedSec * entry.daysPerSec;
+      evalKeplerOrbitInto(entry.keplerEl, simJD, entry.mapAu, exoKeplerScratch);
+      entry.group.position.set(exoKeplerScratch.sx, exoKeplerScratch.sy, exoKeplerScratch.sz);
       entry.worldPos.set(
-        entry.parentPos.x + lx,
-        entry.parentPos.y,
-        entry.parentPos.z + lz
+        entry.parentPos.x + exoKeplerScratch.sx,
+        entry.parentPos.y + exoKeplerScratch.sy,
+        entry.parentPos.z + exoKeplerScratch.sz
       );
+      for (let m = 0; m < entry.starPosMaterials.length; m += 1) {
+        entry.starPosMaterials[m].uniforms.uStarWorldPos.value.copy(entry.parentPos);
+      }
       if (entry.mesh && o.kind === "exoplanet") {
         if (o.id === "kepler-186f") {
           entry.mesh.rotation.y += dtSec * 0.045;
         } else {
-          entry.mesh.rotation.y = ang + Math.PI;
+          entry.mesh.rotation.y = exoKeplerScratch.nu + Math.PI;
         }
       }
     }
@@ -2025,25 +2103,20 @@ export function createOuterSpaceEngine(container, callbacks) {
     for (let i = 0; i < dynamicOrbitingBodies.length; i += 1) {
       const entry = dynamicOrbitingBodies[i];
       const o = entry.obj;
-      const ang = (o.orbitPhase || 0) + (elapsedSec / (o.orbitPeriodSec || 45)) * Math.PI * 2;
-      const e = entry.ecc || 0;
-      const incRad = entry.incRad || 0;
-      const pSemi = o.orbitRadius * (1 - e * e);
-      const rNow = pSemi / (1 + e * Math.cos(ang));
-      const lx = Math.cos(ang) * rNow;
-      const zFlat = -Math.sin(ang) * rNow;
-      const ly = zFlat * Math.sin(incRad);
-      const lz = zFlat * Math.cos(incRad);
-
-      entry.group.position.set(lx, ly, lz);
+      const simJD = J2000_JD + exoElapsedSec * entry.daysPerSec;
+      evalKeplerOrbitInto(entry.keplerEl, simJD, entry.mapAu, exoKeplerScratch);
+      entry.group.position.set(exoKeplerScratch.sx, exoKeplerScratch.sy, exoKeplerScratch.sz);
       entry.worldPos.set(
-        entry.parentPos.x + lx,
-        entry.parentPos.y + ly,
-        entry.parentPos.z + lz
+        entry.parentPos.x + exoKeplerScratch.sx,
+        entry.parentPos.y + exoKeplerScratch.sy,
+        entry.parentPos.z + exoKeplerScratch.sz
       );
+      for (let m = 0; m < entry.starPosMaterials.length; m += 1) {
+        entry.starPosMaterials[m].uniforms.uStarWorldPos.value.copy(entry.parentPos);
+      }
       if (entry.mesh) {
         if ((o.orbitalPeriodDays || 40) < 25) {
-          entry.mesh.rotation.y = ang + Math.PI; // Tidally locked close-in world
+          entry.mesh.rotation.y = exoKeplerScratch.nu + Math.PI; // Tidally locked close-in world
         } else {
           entry.mesh.rotation.y += dtSec * 0.06;
         }
@@ -2496,7 +2569,6 @@ export function createOuterSpaceEngine(container, callbacks) {
     },
     setCosmicDeltaYears,
     setCosmicOutcome,
-    setCosmicVisualsActive,
     setLayerVisibility,
     selectObjectById: (id) => {
       selectedId = id || null;

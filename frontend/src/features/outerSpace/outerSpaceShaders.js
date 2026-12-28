@@ -2658,7 +2658,7 @@ export function createCosmicWebObject(circularStarTex) {
   const lineMat = new THREE.LineBasicMaterial({
     color: "#94a3b8",
     transparent: true,
-    opacity: 0.06,
+    opacity: 0.032,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });

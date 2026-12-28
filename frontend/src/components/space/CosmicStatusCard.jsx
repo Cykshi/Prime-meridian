@@ -1,94 +1,88 @@
-import { Info, Minus } from "lucide-react";
+import { Expand, Orbit, Thermometer } from "lucide-react";
 import { buildCosmicStatus } from "../../utils/cosmologyPhysics";
 
-const CARD_SURFACE = {
-  background: "rgba(5, 8, 17, 0.88)",
-  backdropFilter: "blur(10px) saturate(125%)",
-  WebkitBackdropFilter: "blur(10px) saturate(125%)",
-  border: "1px solid rgba(255, 255, 255, 0.13)",
-  boxShadow:
-    "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 40px rgba(0, 0, 0, 0.7)",
+const TEXT_SHADOW_STYLE = {
+  textShadow: "0 2px 14px rgba(0, 0, 0, 0.9), 0 1px 3px rgba(0, 0, 0, 0.96)",
 };
 
-const DOT_COLOR_BY_ACCENT = {
-  violet: "bg-violet-400 shadow-[0_0_8px_rgba(167,139,250,0.75)]",
-  emerald: "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]",
-  amber: "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]",
-  sky: "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.75)]",
+const PHASE_COLOR_BY_ACCENT = {
+  emerald: "text-emerald-300",
+  amber: "text-amber-300",
+  violet: "text-violet-300",
+  sky: "text-cyan-300",
 };
 
 /**
- * Compact Bottom-Right Live Status Card ("What's Happening") for Outer Space.
- * Automatically shifts clear of the right-hand drawer when open and clears the bottom dock.
+ * Frameless Floating Cosmic Epoch Readout (inspired by Prime Meridian's Prehistoric Epoch view).
+ * Zero box, zero border, zero background fill, pointer-events-none.
+ * Completely hidden on initial load at Today / idle; smoothly fades in on Play or when scrubbed past Today.
  */
 function CosmicStatusCard({
   cosmicState,
-  isOpen,
-  onToggleOpen,
+  deltaYears,
+  isPlaying,
   rightDrawerOpen,
   hidden = false,
 }) {
-  if (hidden) return null;
-
+  const isActive = !hidden && (isPlaying || deltaYears >= 1e4);
   const status = buildCosmicStatus(cosmicState);
-  const dotClass = DOT_COLOR_BY_ACCENT[status.accent] || DOT_COLOR_BY_ACCENT.violet;
+  const phaseColor = PHASE_COLOR_BY_ACCENT[status.accent] || "text-emerald-300";
 
-  // Automatically shift left of the 22rem right-hand drawer when open (zero overlap at 1280x720 & 1440x900)
+  const stretchVal =
+    cosmicState.expansionPercent < 0.05
+      ? "0.0"
+      : cosmicState.expansionPercent.toFixed(1);
+  const m31Stat = cosmicState.m31IsMerged
+    ? "Merged"
+    : `${cosmicState.m31DistanceMly.toFixed(2)} Mly M31`;
+  const tcmbStat = `${cosmicState.cmbTempK.toFixed(2)} K CMB`;
+
+  // Shift cleanly left of the 22rem right-hand inspector drawer when open (zero overlap at 1280x720 & 1440x900)
   const rightPosClass = rightDrawerOpen
-    ? "right-4 lg:right-[23.75rem]"
-    : "right-4";
-
-  if (!isOpen) {
-    return (
-      <div
-        className={`pointer-events-none fixed bottom-[76px] z-20 transition-all duration-200 ${rightPosClass}`}
-      >
-        <button
-          type="button"
-          onClick={() => onToggleOpen(true)}
-          style={CARD_SURFACE}
-          title="Show live cosmic status"
-          className="pointer-events-auto inline-flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-slate-200 transition-colors hover:border-violet-400/50 hover:text-white"
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
-          <span className="tracking-wide uppercase">{status.phaseLabel}</span>
-          <Info size={12} className="text-slate-400" />
-        </button>
-      </div>
-    );
-  }
+    ? "right-5 lg:right-[23.75rem]"
+    : "right-5";
 
   return (
     <div
-      className={`pointer-events-none fixed bottom-[76px] z-20 w-[308px] max-w-[calc(100vw-2rem)] transition-all duration-200 ${rightPosClass}`}
+      aria-live="polite"
+      aria-hidden={!isActive}
+      style={TEXT_SHADOW_STYLE}
+      className={`pointer-events-none fixed bottom-[80px] z-20 w-[340px] max-w-[calc(100vw-2.5rem)] select-none transition-all duration-300 ease-out ${rightPosClass} ${
+        isActive ? "translate-y-0 opacity-100" : "translate-y-1.5 opacity-0"
+      }`}
     >
-      <section
-        style={CARD_SURFACE}
-        aria-label="Cosmic live status"
-        className="pointer-events-auto rounded-2xl px-3.5 py-2.5 text-white"
-      >
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
-            <span className="truncate text-[10.5px] font-semibold tracking-wider text-slate-200 tabular-nums uppercase">
-              {status.phaseLabel} · {status.epochLabel}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => onToggleOpen(false)}
-            aria-label="Collapse live status card"
-            title="Minimize"
-            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-white/[0.04] text-slate-400 transition-colors hover:bg-white/12 hover:text-white"
-          >
-            <Minus size={11} />
-          </button>
-        </div>
+      {/* 1. Short Narrative (2-3 concise lines, regular weight, soft off-white) */}
+      <p className="text-[12.5px] leading-relaxed font-normal text-slate-100/85">
+        {status.text}
+      </p>
 
-        <p className="text-[11.5px] leading-snug text-slate-300 tabular-nums">
-          {status.text}
-        </p>
-      </section>
+      {/* 2. Inline Icon Stats Row (no pill boxes, clean icons + tabular-nums) */}
+      <div className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px] font-medium tabular-nums text-slate-200/90">
+        <span className="inline-flex items-center gap-1">
+          <Expand size={12} className="shrink-0 text-violet-300" />
+          <span>+{stretchVal}% stretch</span>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Orbit size={12} className="shrink-0 text-emerald-300" />
+          <span>{m31Stat}</span>
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Thermometer size={12} className="shrink-0 text-amber-300" />
+          <span>{tcmbStat}</span>
+        </span>
+      </div>
+
+      {/* 3. Oversized Hero Epoch Line (crisp white display text) */}
+      <p className="mt-1.5 text-[27px] leading-[1.12] font-bold tracking-tight tabular-nums text-white">
+        {status.heroEpoch}
+      </p>
+
+      {/* 4. Colored Phase Title • Short Descriptor */}
+      <p className="mt-1 flex items-center gap-1.5 text-[12.5px] font-medium">
+        <span className={`font-semibold ${phaseColor}`}>{status.phaseTitle}</span>
+        <span className="text-slate-400">•</span>
+        <span className="text-slate-200/90">{status.phaseDescriptor}</span>
+      </p>
     </div>
   );
 }

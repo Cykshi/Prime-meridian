@@ -1,16 +1,21 @@
 import * as THREE from "three";
 import {
   computeKopparapuHabitableZone,
-  solveKeplerEquation,
 } from "../../physics/physicsConstants.js";
+import {
+  DEG2RAD,
+  J2000_JD,
+  SOLAR_SYSTEM_ELEMENTS,
+  TWO_PI,
+  dateToJulianDate,
+  evalKeplerOrbitInto,
+  sampleKeplerOrbitCurve,
+} from "../../utils/keplerOrbit.js";
 import {
   createHabitableZoneRing,
   createSoftGlowTexture,
 } from "./outerSpaceShaders.js";
 import { createInterstellarHeliosphereMist } from "../space/heliosphereMist.js";
-
-const DEG2RAD = Math.PI / 180;
-const TWO_PI = Math.PI * 2;
 
 function createRng(seedInit) {
   let s = seedInit >>> 0;
@@ -33,170 +38,16 @@ export function mapSolAU(rAU) {
   return 3.2 + 10.6 * Math.pow(safeR, 0.36) + 9.4 * Math.log1p(safeR * 0.72);
 }
 
-/**
- * Evaluate a true 3D Keplerian orbital point in real AU, then project its radial distance
- * smoothly through mapSolAU(rAU) while preserving exact 3D inclination and node orientation.
- * Guaranteed NaN-free even for high-eccentricity comets (e up to 0.967).
- */
-export function evalCompressedKeplerPoint(el, eccentricAnomaly, outVec) {
-  const a = Math.max(0.05, el.a);
-  const e = Math.max(0, Math.min(0.99, el.e || 0));
-  const cosE = Math.cos(eccentricAnomaly);
-  const sinE = Math.sin(eccentricAnomaly);
-  const sqrtOneMinusE2 = Math.sqrt(Math.max(1e-6, 1 - e * e));
-
-  // Perifocal coordinates in real AU
-  const xPeri = a * (cosE - e);
-  const yPeri = a * sqrtOneMinusE2 * sinE;
-
-  const inc = (el.incDeg || 0) * DEG2RAD;
-  const omega = (el.argPeriDeg || 0) * DEG2RAD;
-  const raan = (el.raanDeg || 0) * DEG2RAD;
-
-  const cosO = Math.cos(raan);
-  const sinO = Math.sin(raan);
-  const cosW = Math.cos(omega);
-  const sinW = Math.sin(omega);
-  const cosI = Math.cos(inc);
-  const sinI = Math.sin(inc);
-
-  // Heliocentric ecliptic coordinates (AU): X-Z ecliptic plane, +Y ecliptic north
-  const xAu =
-    (cosO * cosW - sinO * sinW * cosI) * xPeri +
-    (-cosO * sinW - sinO * cosW * cosI) * yPeri;
-  const zEclAu =
-    (sinO * cosW + cosO * sinW * cosI) * xPeri +
-    (-sinO * sinW + cosO * cosW * cosI) * yPeri;
-  const yAu = sinW * sinI * xPeri + cosW * sinI * yPeri;
-
-  const rAu = Math.hypot(xAu, yAu, zEclAu);
-  if (!Number.isFinite(rAu) || rAu < 1e-6) {
-    outVec.set(mapSolAU(a * (1 - e)), 0, 0);
-    return outVec;
-  }
-
-  const mappedR = mapSolAU(rAu);
-  const scale = mappedR / rAu;
-  outVec.set(xAu * scale, yAu * scale, -zEclAu * scale);
-  return outVec;
-}
-
-// NASA J2000 physical orbital elements for all 8 planets
+// Shared J2000 physical orbital elements (matching /solar-system 1:1) + visual styling for all 8 planets
 export const SOL_MINI_PLANETS = Object.freeze([
-  {
-    id: "sol-mercury",
-    name: "Mercury",
-    a: 0.3871,
-    e: 0.2056,
-    incDeg: 7.0,
-    raanDeg: 48.3,
-    argPeriDeg: 29.1,
-    periodDays: 87.969,
-    phase0: 0.65,
-    radius: 0.44,
-    color: "#bfb7ae",
-    haloColor: "#d6cfc7",
-  },
-  {
-    id: "sol-venus",
-    name: "Venus",
-    a: 0.7233,
-    e: 0.0068,
-    incDeg: 3.39,
-    raanDeg: 76.7,
-    argPeriDeg: 54.9,
-    periodDays: 224.701,
-    phase0: 2.35,
-    radius: 0.58,
-    color: "#e6cfa3",
-    haloColor: "#f3e2be",
-  },
-  {
-    id: "sol-earth",
-    name: "Earth",
-    a: 1.0,
-    e: 0.0167,
-    incDeg: 0.0,
-    raanDeg: 0.0,
-    argPeriDeg: 102.9,
-    periodDays: 365.256,
-    phase0: 4.15,
-    radius: 0.64,
-    color: "#5fa8f5",
-    haloColor: "#93c5fd",
-  },
-  {
-    id: "sol-mars",
-    name: "Mars",
-    a: 1.5237,
-    e: 0.0934,
-    incDeg: 1.85,
-    raanDeg: 49.6,
-    argPeriDeg: 286.5,
-    periodDays: 686.98,
-    phase0: 5.55,
-    radius: 0.52,
-    color: "#d67a56",
-    haloColor: "#eda182",
-  },
-  {
-    id: "sol-jupiter",
-    name: "Jupiter",
-    a: 5.2034,
-    e: 0.0484,
-    incDeg: 1.31,
-    raanDeg: 100.5,
-    argPeriDeg: 273.9,
-    periodDays: 4332.59,
-    phase0: 1.18,
-    radius: 1.38,
-    color: "#d8b48a",
-    haloColor: "#ead2b3",
-  },
-  {
-    id: "sol-saturn",
-    name: "Saturn",
-    a: 9.5371,
-    e: 0.0542,
-    incDeg: 2.49,
-    raanDeg: 113.7,
-    argPeriDeg: 339.4,
-    periodDays: 10759.22,
-    phase0: 3.65,
-    radius: 1.18,
-    color: "#e4cf9b",
-    haloColor: "#f2e4bd",
-    hasRings: true,
-    obliquityDeg: 26.73,
-  },
-  {
-    id: "sol-uranus",
-    name: "Uranus",
-    a: 19.1913,
-    e: 0.0472,
-    incDeg: 0.77,
-    raanDeg: 74.0,
-    argPeriDeg: 96.5,
-    periodDays: 30685.4,
-    phase0: 0.25,
-    radius: 0.88,
-    color: "#8ed4e5",
-    haloColor: "#bae6fd",
-  },
-  {
-    id: "sol-neptune",
-    name: "Neptune",
-    a: 30.069,
-    e: 0.0086,
-    incDeg: 1.77,
-    raanDeg: 131.8,
-    argPeriDeg: 273.2,
-    periodDays: 60189.0,
-    phase0: 4.82,
-    radius: 0.86,
-    color: "#5780e6",
-    haloColor: "#93b4fb",
-  },
+  { ...SOLAR_SYSTEM_ELEMENTS.mercury, id: "sol-mercury", radius: 0.44, color: "#bfb7ae", haloColor: "#d6cfc7" },
+  { ...SOLAR_SYSTEM_ELEMENTS.venus, id: "sol-venus", radius: 0.58, color: "#e6cfa3", haloColor: "#f3e2be" },
+  { ...SOLAR_SYSTEM_ELEMENTS.earth, id: "sol-earth", radius: 0.64, color: "#5fa8f5", haloColor: "#93c5fd" },
+  { ...SOLAR_SYSTEM_ELEMENTS.mars, id: "sol-mars", radius: 0.52, color: "#d67a56", haloColor: "#eda182" },
+  { ...SOLAR_SYSTEM_ELEMENTS.jupiter, id: "sol-jupiter", radius: 1.38, color: "#d8b48a", haloColor: "#ead2b3" },
+  { ...SOLAR_SYSTEM_ELEMENTS.saturn, id: "sol-saturn", radius: 1.18, color: "#e4cf9b", haloColor: "#f2e4bd", hasRings: true },
+  { ...SOLAR_SYSTEM_ELEMENTS.uranus, id: "sol-uranus", radius: 0.88, color: "#8ed4e5", haloColor: "#bae6fd" },
+  { ...SOLAR_SYSTEM_ELEMENTS.neptune, id: "sol-neptune", radius: 0.86, color: "#5780e6", haloColor: "#93b4fb" },
 ]);
 
 // Real inclined Solar System minor bodies & comets (amber/gold & ice-blue/cyan elliptical traces)
@@ -204,86 +55,70 @@ export const SOL_MINI_MINOR_BODIES = Object.freeze([
   {
     id: "sol-encke",
     name: "2P/Encke",
-    a: 2.215,
+    aAU: 2.215,
     e: 0.8483,
     incDeg: 11.78,
     raanDeg: 334.6,
     argPeriDeg: 186.5,
+    meanAnomaly0Deg: 80.2,
     periodDays: 1204.2,
-    phase0: 1.4,
+    epochJD: J2000_JD,
     color: "#d99b52",
     orbitOpacity: 0.34,
   },
   {
     id: "sol-67p",
     name: "67P/C–G",
-    a: 3.463,
+    aAU: 3.463,
     e: 0.641,
     incDeg: 7.04,
     raanDeg: 50.1,
     argPeriDeg: 12.8,
+    meanAnomaly0Deg: 223.4,
     periodDays: 2352.0,
-    phase0: 3.9,
+    epochJD: J2000_JD,
     color: "#67c4e8",
     orbitOpacity: 0.34,
   },
   {
+    ...SOLAR_SYSTEM_ELEMENTS.ceres,
     id: "sol-ceres",
-    name: "Ceres",
-    a: 2.768,
-    e: 0.0758,
-    incDeg: 10.59,
-    raanDeg: 80.3,
-    argPeriDeg: 73.6,
-    periodDays: 1681.6,
-    phase0: 2.2,
     color: "#c8a66b",
     orbitOpacity: 0.28,
   },
   {
+    ...SOLAR_SYSTEM_ELEMENTS.pluto,
     id: "sol-pluto",
-    name: "Pluto",
-    a: 39.482,
-    e: 0.2488,
-    incDeg: 17.16,
-    raanDeg: 110.3,
-    argPeriDeg: 113.8,
-    periodDays: 90560.0,
-    phase0: 5.1,
     color: "#7db4dc",
     orbitOpacity: 0.36,
   },
   {
     id: "sol-halley",
     name: "1P/Halley",
-    a: 17.834,
+    aAU: 17.834,
     e: 0.9671,
     incDeg: 162.26,
     raanDeg: 58.4,
     argPeriDeg: 111.3,
+    meanAnomaly0Deg: 163.3,
     periodDays: 27510.0,
-    phase0: 2.85,
+    epochJD: J2000_JD,
     color: "#80d0e6",
     orbitOpacity: 0.3,
   },
 ]);
 
-function buildCompressedOrbitLoop(el, colorHex, opacity, segments = 160) {
-  const pts = [];
-  const tmp = new THREE.Vector3();
-  for (let i = 0; i < segments; i += 1) {
-    const E = (i / segments) * TWO_PI;
-    evalCompressedKeplerPoint(el, E, tmp);
-    pts.push(tmp.clone());
-  }
-  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+function buildCompressedOrbitLoop(el, colorHex, opacity, segments = 180) {
+  const sampled = sampleKeplerOrbitCurve(el, mapSolAU, segments);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(sampled.positions, 3));
   const mat = new THREE.LineBasicMaterial({
     color: colorHex,
     transparent: true,
     opacity,
     depthWrite: false,
   });
-  return new THREE.LineLoop(geo, mat);
+  return new THREE.Line(geo, mat);
 }
 
 function createSaturnRingTexture() {
@@ -462,8 +297,26 @@ export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
   labelsGroup.visible = false;
   root.add(labelsGroup);
 
+  // Independent planetary simulation clock (matches /solar-system J2000 UTC epoch, completely decoupled from Cosmic Time Machine!)
+  let solSimJD = dateToJulianDate(new Date());
+  const SOL_MINI_DAYS_PER_SEC = 35.0;
+  const keplerScratch = {
+    xAu: 0,
+    yAu: 0,
+    zAu: 0,
+    rAU: 0,
+    rScene: 0,
+    sx: 0,
+    sy: 0,
+    sz: 0,
+    nu: 0,
+    E: 0,
+    M: 0,
+    velocityKms: 0,
+  };
+
   for (const p of SOL_MINI_PLANETS) {
-    const orbitLoop = buildCompressedOrbitLoop(p, "#94a3b8", 0.26, 160);
+    const orbitLoop = buildCompressedOrbitLoop(p, "#94a3b8", 0.26, 180);
     orbitLoop.renderOrder = 8;
     planetOrbitMats.push(orbitLoop.material);
     root.add(orbitLoop);
@@ -479,6 +332,7 @@ export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
     ownedMats.push(mat);
     const mesh = new THREE.Mesh(planetGeo, mat);
     mesh.scale.setScalar(p.radius);
+    mesh.rotation.z = (p.obliquityDeg || 0) * DEG2RAD;
     mesh.renderOrder = 7;
     holder.add(mesh);
 
@@ -531,10 +385,6 @@ export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
 
     root.add(holder);
 
-    // Compressed angular rate so inner worlds glide smoothly while outer giants visibly drift
-    const periodYears = p.periodDays / 365.256;
-    const angularSpeed = TWO_PI / (13.0 * Math.pow(Math.max(0.2, periodYears), 0.44));
-
     const label = createCompactLabelSprite(p.name, "#e2e8f0", false);
     labelsGroup.add(label.sprite);
     ownedTextures.push(label.tex);
@@ -543,12 +393,13 @@ export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
     const entry = {
       el: p,
       holder,
-      angularSpeed,
-      meanAnomaly: p.phase0,
+      mesh,
+      spinRate: p.spinRateVisual || 0.15,
       label,
       yOffset: p.radius + 2.4,
     };
-    evalCompressedKeplerPoint(p, solveKeplerEquation(p.phase0, p.e), holder.position);
+    evalKeplerOrbitInto(p, solSimJD, mapSolAU, keplerScratch);
+    holder.position.set(keplerScratch.sx, keplerScratch.sy, keplerScratch.sz);
     planetEntries.push(entry);
     labelEntries.push({
       sprite: label.sprite,
@@ -593,17 +444,13 @@ export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
 
     root.add(dotMesh);
 
-    const periodYears = mb.periodDays / 365.256;
-    const angularSpeed = TWO_PI / (15.0 * Math.pow(Math.max(0.5, periodYears), 0.42));
-    const E0 = solveKeplerEquation(mb.phase0, mb.e);
-    evalCompressedKeplerPoint(mb, E0, dotMesh.position);
+    evalKeplerOrbitInto(mb, solSimJD, mapSolAU, keplerScratch);
+    dotMesh.position.set(keplerScratch.sx, keplerScratch.sy, keplerScratch.sz);
 
     minorEntries.push({
       el: mb,
       mesh: dotMesh,
       glowMat,
-      angularSpeed,
-      meanAnomaly: mb.phase0,
     });
   }
 
@@ -804,22 +651,22 @@ export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
       const closeBlend = THREE.MathUtils.clamp(1 - (camDist - 85) / 255, 0, 1);
       const farBlend = 1 - closeBlend;
 
-      // Update planets & orbits smoothly (when super far away > 2200, skip fine minor-body updates to save CPU)
-      if (camDist < 2400) {
-        for (let i = 0; i < planetEntries.length; i += 1) {
-          const pe = planetEntries[i];
-          pe.meanAnomaly = (pe.meanAnomaly + pe.angularSpeed * speedMult * dtSec) % TWO_PI;
-          const E = solveKeplerEquation(pe.meanAnomaly, pe.el.e);
-          evalCompressedKeplerPoint(pe.el, E, pe.holder.position);
-        }
+      // Independent Keplerian planetary clock (NEVER paused by Cosmic Time Machine, NEVER strobes at 250M yrs/s!)
+      solSimJD += SOL_MINI_DAYS_PER_SEC * speedMult * dtSec;
+      const spinScale = Math.min(2.0, 0.8 + speedMult * 0.35);
 
-        for (let i = 0; i < minorEntries.length; i += 1) {
-          const me = minorEntries[i];
-          me.meanAnomaly = (me.meanAnomaly + me.angularSpeed * speedMult * dtSec) % TWO_PI;
-          const E = solveKeplerEquation(me.meanAnomaly, me.el.e);
-          evalCompressedKeplerPoint(me.el, E, me.mesh.position);
-          me.glowMat.opacity = 0.25 + 0.5 * closeBlend;
-        }
+      for (let i = 0; i < planetEntries.length; i += 1) {
+        const pe = planetEntries[i];
+        evalKeplerOrbitInto(pe.el, solSimJD, mapSolAU, keplerScratch);
+        pe.holder.position.set(keplerScratch.sx, keplerScratch.sy, keplerScratch.sz);
+        pe.mesh.rotation.y += pe.spinRate * spinScale * dtSec;
+      }
+
+      for (let i = 0; i < minorEntries.length; i += 1) {
+        const me = minorEntries[i];
+        evalKeplerOrbitInto(me.el, solSimJD, mapSolAU, keplerScratch);
+        me.mesh.position.set(keplerScratch.sx, keplerScratch.sy, keplerScratch.sz);
+        me.glowMat.opacity = 0.25 + 0.5 * closeBlend;
       }
 
       // Gentle orbital rotation of Main Asteroid Belt, Kuiper Belt & ultra-slow mist drift
