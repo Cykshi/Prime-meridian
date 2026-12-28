@@ -10,6 +10,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import {
+  COSMIC_OUTCOMES,
   COSMIC_PLAYBACK_SPEEDS,
   COSMIC_TIME_PRESETS,
   buildCosmicNarrative,
@@ -43,6 +44,8 @@ function CosmicTimeMachine({
   onToggleOpen,
   deltaYears,
   cosmicState,
+  outcome,
+  onSelectOutcome,
   isPlaying,
   onTogglePlay,
   playbackSpeedId,
@@ -161,6 +164,36 @@ function CosmicTimeMachine({
             >
               <RotateCcw size={10.5} />
             </button>
+          </div>
+        </div>
+
+        {/* 2B. Sawala et al. (2025) Two-Outcome Toggle: Merger (~50%) vs Fly-by (~50%) */}
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.025] px-2.5 py-1.5">
+          <span
+            title="Sawala et al. (2025, Nature Astronomy) Hubble/Gaia simulations including LMC & M33 find ~50% odds of a Milky Way–Andromeda merger within 10 billion years."
+            className="font-mono text-[9px] font-semibold tracking-wider text-slate-400 uppercase"
+          >
+            Outcome
+          </span>
+          <div className="flex items-center gap-1">
+            {COSMIC_OUTCOMES.map((opt) => {
+              const active = outcome === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSelectOutcome(opt.id)}
+                  style={active ? ACTIVE_VIOLET_PILL : undefined}
+                  className={`cursor-pointer rounded-lg border px-2 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
+                    active
+                      ? "text-violet-100"
+                      : "border-white/10 bg-white/[0.03] text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -308,19 +341,19 @@ function CosmicTimeMachine({
           </div>
 
           <div
-            title="Distance between the Milky Way and Andromeda (M31) under mutual Local Group gravity. Simplified radial model caps at 0.15M ly near first close approach."
+            title="Distance between the Milky Way and Andromeda (M31) along the selected Sawala et al. (2025) Merger or Fly-by trajectory."
             className="rounded-xl border border-white/[0.07] bg-black/35 px-2.5 py-1.5"
           >
             <p className="text-[9px] font-medium text-slate-400">
               Andromeda Distance
             </p>
             <p className="truncate font-mono text-xs font-semibold tabular-nums text-emerald-200">
-              {cosmicState.m31IsCapped
-                ? "Near close approach"
+              {cosmicState.m31IsMerged
+                ? "Elliptical remnant"
                 : `${cosmicState.m31DistanceMly.toFixed(2)}M ly`}
             </p>
-            <p className="text-[8.5px] text-slate-500">
-              {cosmicState.m31IsCapped ? "model capped ≤ 0.15M ly" : "closing in"}
+            <p className="truncate text-[8.5px] text-slate-500">
+              {cosmicState.m31PhaseLabel}
             </p>
           </div>
 
@@ -398,8 +431,8 @@ function CosmicTimeMachine({
               <p className="text-[8.5px] leading-relaxed text-slate-400">
                 Closed-form Planck 2018 flat ΛCDM (H₀=67.4 km/s/Mpc, Ωₘ=0.315, Ω_Λ=0.685; Ωᵣ
                 neglected for Δt≥0). Milky Way uses density-wave arms (Ωₚ=27 km/s/kpc) and
-                v₀=230 km/s at R₀=8.2 kpc. M31 infall is a radial two-body estimate (actual
-                merger timing depends on transverse velocity, LMC, and M33).
+                v₀=230 km/s at R₀=8.2 kpc. M31 Merger (~50%, ~7.6 Gyr median) vs Fly-by (~50%)
+                follows Sawala et al. (2025, Nature Astronomy) including LMC/M33 perturbations.
               </p>
             </div>
           )}

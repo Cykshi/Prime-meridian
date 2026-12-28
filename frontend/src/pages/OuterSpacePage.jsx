@@ -186,19 +186,20 @@ function OuterSpacePage() {
 
   // Exact LCDM Cosmic Time Machine state (collapsed by default on Today so galaxy opens uncluttered)
   const [cosmicDeltaYears, setCosmicDeltaYears] = useState(0);
+  const [cosmicOutcome, setCosmicOutcome] = useState("merger");
   const [cosmicPlaying, setCosmicPlaying] = useState(false);
   const [cosmicSpeedId, setCosmicSpeedId] = useState("100m");
   const [epochPanelOpen, setEpochPanelOpen] = useState(false);
   const cosmicJumpRafRef = useRef(null);
   const cosmicDeltaRef = useRef(0);
   const cosmicState = useMemo(
-    () => computeCosmicState(cosmicDeltaYears),
-    [cosmicDeltaYears]
+    () => computeCosmicState(cosmicDeltaYears, cosmicOutcome),
+    [cosmicDeltaYears, cosmicOutcome]
   );
 
   const [layers, setLayers] = useState({
     stars: true,
-    labels: false,
+    labels: true,
     habitableZone: true,
     nebulae: true,
     cosmicWeb: true,
@@ -316,11 +317,21 @@ function OuterSpacePage() {
     engineRef.current?.selectObjectById(selectedId);
   }, [selectedId]);
 
-  // Sync projected cosmic time to Three.js Outer Space engine
+  // Sync projected cosmic time, Merger/Fly-by outcome, and 3D approach guides to Three.js engine
   useEffect(() => {
     cosmicDeltaRef.current = cosmicDeltaYears;
     engineRef.current?.setCosmicDeltaYears(cosmicDeltaYears);
   }, [cosmicDeltaYears]);
+
+  useEffect(() => {
+    engineRef.current?.setCosmicOutcome(cosmicOutcome);
+  }, [cosmicOutcome]);
+
+  useEffect(() => {
+    engineRef.current?.setCosmicVisualsActive(
+      epochPanelOpen || cosmicPlaying || cosmicDeltaYears > 0
+    );
+  }, [epochPanelOpen, cosmicPlaying, cosmicDeltaYears]);
 
   const cancelCosmicJump = useCallback(() => {
     if (cosmicJumpRafRef.current !== null) {
@@ -378,8 +389,14 @@ function OuterSpacePage() {
     cancelCosmicJump();
     setCosmicPlaying((prev) => {
       const next = !prev;
-      if (next && cosmicDeltaRef.current >= MAX_COSMIC_DELTA_YEARS - 1e4) {
-        setCosmicDeltaYears(0);
+      if (next) {
+        if (cosmicDeltaRef.current >= MAX_COSMIC_DELTA_YEARS - 1e4) {
+          setCosmicDeltaYears(0);
+        }
+        // Auto-frame the curated Local Group & Extragalactic Overview so Andromeda's approach arc and all galaxies are unmistakably clear
+        engineRef.current?.flyToLocalGroupOverview();
+        setParkedTargetId("milky-way");
+        setSelectedId(null);
       }
       return next;
     });
@@ -989,6 +1006,14 @@ function OuterSpacePage() {
             onSecondary={activeFocusedHostObj ? handleZoomOverview : null}
           />
         )}
+
+        {/* Subtle Scale-Honesty Badge in Extragalactic Overview / Time Machine */}
+        {!globalSearchOpen && (parkedTargetId === "milky-way" || epochPanelOpen || cosmicPlaying) && (
+          <div className="pointer-events-none inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#050811]/75 px-2.5 py-1 font-mono text-[9.5px] text-slate-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-violet-300/80" />
+            <span>Log-compressed galactic scale · Distances shown in true light-years</span>
+          </div>
+        )}
       </div>
 
       {/* Live Gravitational Time Dilation Mini Pill (Centered above dock when orbiting a Black Hole) */}
@@ -1060,6 +1085,8 @@ function OuterSpacePage() {
         onToggleOpen={setEpochPanelOpen}
         deltaYears={cosmicDeltaYears}
         cosmicState={cosmicState}
+        outcome={cosmicOutcome}
+        onSelectOutcome={setCosmicOutcome}
         isPlaying={cosmicPlaying}
         onTogglePlay={handleCosmicTogglePlay}
         playbackSpeedId={cosmicSpeedId}
