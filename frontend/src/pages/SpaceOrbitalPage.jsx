@@ -58,6 +58,7 @@ import {
 } from "../features/space/spaceSceneEngine";
 import { createSpaceAudioEngine } from "../features/space/spaceAudioEngine";
 import SpaceObjectInspector from "../components/space/SpaceObjectInspector";
+import OverviewBackPill from "../components/space/OverviewBackPill";
 
 const GLASS_SURFACE = {
   background: "rgba(5, 8, 17, 0.88)",
@@ -765,13 +766,26 @@ function SpaceOrbitalPage() {
     [stopContinuousZoom]
   );
 
-  // Keyboard shortcuts: + / = zooms in, - zooms out (ignored while typing in an input)
+  const handleJumpToGalaxyView = useCallback(() => {
+    navigate("/outer-space?focus=solar-system");
+  }, [navigate]);
+
+  const isTargetFocused =
+    parkedTargetId !== "sun" ||
+    Boolean(selectedId) ||
+    Boolean(replayState) ||
+    flightState.inFlight;
+
+  // Keyboard shortcuts: Esc steps back to Solar System Overview; + / = zooms in, - zooms out
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "+" || e.key === "=") {
+      if (e.key === "Escape" && !globalSearchOpen && !dateScrubberOpen && isTargetFocused) {
+        e.preventDefault();
+        handleZoomOverview();
+      } else if (e.key === "+" || e.key === "=") {
         e.preventDefault();
         engineRef.current?.zoomByFactor(0.75);
       } else if (e.key === "-" || e.key === "_") {
@@ -786,7 +800,7 @@ function SpaceOrbitalPage() {
       window.removeEventListener("blur", stopContinuousZoom);
       stopContinuousZoom();
     };
-  }, [stopContinuousZoom]);
+  }, [stopContinuousZoom, globalSearchOpen, dateScrubberOpen, isTargetFocused, handleZoomOverview]);
 
   const handleThrottleChange = useCallback((option) => {
     setThrottleId(option.id);
@@ -1154,6 +1168,17 @@ function SpaceOrbitalPage() {
             );
           })}
         </div>
+
+        {/* Reusable Back to Overview + Galaxy View Navigation Pill (zero HUD overlap) */}
+        {!globalSearchOpen && (
+          <OverviewBackPill
+            primaryLabel={isTargetFocused ? "Back to Overview" : null}
+            onPrimary={isTargetFocused ? handleZoomOverview : null}
+            secondaryLabel="Galaxy View"
+            onSecondary={handleJumpToGalaxyView}
+            showEscHint={isTargetFocused}
+          />
+        )}
       </div>
 
       {/* Compact Floating Transit Telemetry Pill (Shown directly above bottom dock ONLY during flight) */}

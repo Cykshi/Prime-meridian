@@ -3572,9 +3572,9 @@ export function createSpaceSceneEngine(container, callbacks) {
       arriveYaw: 0.62,
       arrivePitch: 0.56,
       arriveDist: 1480,
-      targetRightShift: 0,
+      targetRightShift: 55,
       totalKm: 0,
-      baseDurationSec: 1.5,
+      baseDurationSec: 1.1,
       progress: 0,
     };
     onFlightUpdate?.({
