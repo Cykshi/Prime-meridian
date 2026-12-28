@@ -527,18 +527,20 @@ function LiveSkyPage() {
     let rafId = null;
 
     const loop = () => {
-      // High-resolution continuous time in seconds for organic 60fps star scintillation & aurora
-      const elapsedSec = performance.now() * 0.001;
-      renderLiveSkyFrame(
-        ctx,
-        viewW,
-        viewH,
-        skyStateRef.current,
-        viewRef.current,
-        optionsRef.current,
-        hitTargetsRef.current,
-        elapsedSec
-      );
+      if (!document.hidden) {
+        // High-resolution continuous time in seconds for organic 60fps star scintillation & aurora
+        const elapsedSec = performance.now() * 0.001;
+        renderLiveSkyFrame(
+          ctx,
+          viewW,
+          viewH,
+          skyStateRef.current,
+          viewRef.current,
+          optionsRef.current,
+          hitTargetsRef.current,
+          elapsedSec
+        );
+      }
       rafId = window.requestAnimationFrame(loop);
     };
 

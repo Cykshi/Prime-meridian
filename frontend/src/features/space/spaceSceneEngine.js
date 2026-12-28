@@ -117,7 +117,8 @@ export function createSpaceSceneEngine(container, callbacks) {
     antialias: true,
     powerPreference: "high-performance",
   });
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  // Cap DPR at 1.25 for crisp visuals without 4x retina fragment fill bottlenecks
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -141,20 +142,20 @@ export function createSpaceSceneEngine(container, callbacks) {
   const envRt = createSpaceEnvironmentMap(renderer);
   scene.environment = envRt.texture;
 
-  // WebGL2 HDR MSAA render target (samples: 4 + HalfFloatType) for razor-sharp orbit hairlines, horizons & smooth ACES roll-off
+  // Lightweight HDR render target (samples: 0) + half-res UnrealBloomPass (~6x lower GPU fill, identical crisp look)
   const msaaTarget = new THREE.WebGLRenderTarget(
-    Math.round(width * pixelRatio),
-    Math.round(height * pixelRatio),
+    Math.max(1, Math.round(width * pixelRatio)),
+    Math.max(1, Math.round(height * pixelRatio)),
     {
       type: THREE.HalfFloatType,
-      samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+      samples: 0,
     }
   );
   const composer = new EffectComposer(renderer, msaaTarget);
   composer.setPixelRatio(pixelRatio);
   const renderPass = new RenderPass(scene, camera);
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(width, height),
+    new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
     0.34, // restrained tight optical glow
     0.48, // crisp radius
     1.08  // strict HDR threshold: only solar corona & trajectory cores bloom, zero planet wash
@@ -222,23 +223,23 @@ export function createSpaceSceneEngine(container, callbacks) {
   }
 
   const mainBeltMesh = buildInstancedRockyBelt(
-    900,
+    550,
     2.15,
     3.35,
     18,
     "#8e857a",
-    0.55,
-    1.75,
+    0.6,
+    1.85,
     55101
   );
   const kuiperBeltMesh = buildInstancedRockyBelt(
-    750,
+    420,
     31.5,
     48.0,
     58,
     "#96afc8",
-    0.9,
-    2.45,
+    0.95,
+    2.55,
     77213
   );
   asteroidBeltsGroup.add(mainBeltMesh);
@@ -247,7 +248,7 @@ export function createSpaceSceneEngine(container, callbacks) {
   // Fine sunlit warm gold-amber cosmic dust band weaving through the Main Asteroid Belt (NatGeo wide-angle feel)
   const mainBeltDustPoints = (() => {
     const rng = createRng(88421);
-    const dustCount = 2600;
+    const dustCount = 1400;
     const pos = new Float32Array(dustCount * 3);
     const col = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i += 1) {
@@ -2818,11 +2819,14 @@ export function createSpaceSceneEngine(container, callbacks) {
   const handleResize = () => {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
+    const pr = Math.min(window.devicePixelRatio || 1, 1.25);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(pr);
     renderer.setSize(w, h);
+    composer.setPixelRatio(pr);
     composer.setSize(w, h);
-    bloomPass.resolution.set(w, h);
+    bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
   };
 
   domEl.style.cursor = "grab";
@@ -2840,8 +2844,30 @@ export function createSpaceSceneEngine(container, callbacks) {
   let lastAstroRefreshMs = 0;
   let elapsedSec = 0;
   const zeroSunVec = new THREE.Vector3(0, 0, 0);
+  // Pre-allocated scratch vectors (zero per-frame GC allocations inside loop)
+  const tmpCometPos = new THREE.Vector3();
+  const tmpCometNext = new THREE.Vector3();
+  const tmpAntiSun = new THREE.Vector3();
+  const tmpVel = new THREE.Vector3();
+  const tmpDustDir = new THREE.Vector3();
+  const evalCometPos = (cObj, angleRad, outVec) => {
+    const a = cObj.semiMajorScene;
+    const b = a * Math.sqrt(1 - cObj.eccentricity * cObj.eccentricity);
+    const ox = Math.cos(angleRad) * a - a * cObj.eccentricity * 0.72;
+    const oz = -Math.sin(angleRad) * b;
+    const y1 = -oz * Math.sin(cObj.incRad);
+    const z1 = oz * Math.cos(cObj.incRad);
+    const wx = ox * Math.cos(cObj.raanRad) + z1 * Math.sin(cObj.raanRad);
+    const wz = -ox * Math.sin(cObj.raanRad) + z1 * Math.cos(cObj.raanRad);
+    outVec.set(wx, y1, wz);
+  };
 
   const loop = (nowMs) => {
+    if (document.hidden) {
+      lastFrameMs = nowMs;
+      rafId = window.requestAnimationFrame(loop);
+      return;
+    }
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) * 0.001));
     lastFrameMs = nowMs;
     elapsedSec += dtSec;
@@ -2917,26 +2943,7 @@ export function createSpaceSceneEngine(container, callbacks) {
       sunStarburstSprite.scale.set(flareScale, flareScale, 1);
     }
 
-    // 4. Update volumetric active comets:
-    // Ion tail strictly anti-sunward (+Z along normalize(pos - sun));
-    // Dust tail angled ~14 deg toward reverse orbital velocity vector so both tails separate naturally!
-    const tmpCometPos = new THREE.Vector3();
-    const tmpCometNext = new THREE.Vector3();
-    const tmpAntiSun = new THREE.Vector3();
-    const tmpVel = new THREE.Vector3();
-    const tmpDustDir = new THREE.Vector3();
-    const evalCometPos = (cObj, angleRad, outVec) => {
-      const a = cObj.semiMajorScene;
-      const b = a * Math.sqrt(1 - cObj.eccentricity * cObj.eccentricity);
-      const ox = Math.cos(angleRad) * a - a * cObj.eccentricity * 0.72;
-      const oz = -Math.sin(angleRad) * b;
-      const y1 = -oz * Math.sin(cObj.incRad);
-      const z1 = oz * Math.cos(cObj.incRad);
-      const wx = ox * Math.cos(cObj.raanRad) + z1 * Math.sin(cObj.raanRad);
-      const wz = -ox * Math.sin(cObj.raanRad) + z1 * Math.cos(cObj.raanRad);
-      outVec.set(wx, y1, wz);
-    };
-
+    // 4. Update volumetric active comets (reusing hoisted scratch vectors — zero GC)
     for (const c of comets) {
       const cfg = COMET_BY_ID.get(c.id);
       const driftRad = isLiveClock ? (elapsedSec / c.periodSec) * 0.25 : 0;

@@ -15,7 +15,10 @@ import {
   Minus,
   Navigation,
   Network,
+  Pause,
+  Play,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Star,
@@ -44,11 +47,19 @@ import {
 } from "../features/outerSpace/outerSpaceSceneEngine";
 import { createSpaceAudioEngine } from "../features/space/spaceAudioEngine";
 import OuterSpaceInspector from "../components/space/OuterSpaceInspector";
+import {
+  COSMIC_EPOCH_PRESETS,
+  MAX_COSMIC_DELTA_YEARS,
+  computeCosmicState,
+  deltaYearsToSlider,
+  formatCosmicEpoch,
+  sliderToDeltaYears,
+} from "../utils/cosmologyPhysics";
 
 const GLASS_SURFACE = {
   background: "rgba(5, 8, 17, 0.88)",
-  backdropFilter: "blur(24px) saturate(145%)",
-  WebkitBackdropFilter: "blur(24px) saturate(145%)",
+  backdropFilter: "blur(10px) saturate(125%)",
+  WebkitBackdropFilter: "blur(10px) saturate(125%)",
   border: "1px solid rgba(255, 255, 255, 0.12)",
   boxShadow:
     "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.72)",
@@ -56,8 +67,8 @@ const GLASS_SURFACE = {
 
 const DOCK_SURFACE = {
   background: "rgba(5, 8, 17, 0.88)",
-  backdropFilter: "blur(24px) saturate(145%)",
-  WebkitBackdropFilter: "blur(24px) saturate(145%)",
+  backdropFilter: "blur(10px) saturate(125%)",
+  WebkitBackdropFilter: "blur(10px) saturate(125%)",
   border: "1px solid rgba(255, 255, 255, 0.12)",
   boxShadow:
     "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 14px 44px rgba(0, 0, 0, 0.72)",
@@ -75,10 +86,16 @@ const ACTIVE_HZ_PILL = {
   boxShadow: "inset 0 0 12px rgba(16, 185, 129, 0.12)",
 };
 
+const ACTIVE_COSMO_PILL = {
+  background: "rgba(139, 92, 246, 0.18)",
+  borderColor: "rgba(167, 139, 250, 0.45)",
+  boxShadow: "inset 0 0 12px rgba(139, 92, 246, 0.12)",
+};
+
 const SEARCH_DROPDOWN_SURFACE = {
-  background: "rgba(8, 12, 22, 0.92)",
-  backdropFilter: "blur(24px) saturate(150%)",
-  WebkitBackdropFilter: "blur(24px) saturate(150%)",
+  background: "rgba(8, 12, 22, 0.94)",
+  backdropFilter: "blur(10px) saturate(125%)",
+  WebkitBackdropFilter: "blur(10px) saturate(125%)",
   border: "1px solid rgba(255, 255, 255, 0.12)",
   boxShadow: "0 24px 56px rgba(0, 0, 0, 0.72)",
 };
@@ -169,6 +186,21 @@ function OuterSpacePage() {
   });
   const [speedId, setSpeedId] = useState("1x");
   const [isPaused, setIsPaused] = useState(false);
+
+  // LCDM Cosmic Expansion & Galactic Kinematics epoch state
+  const [cosmicDeltaYears, setCosmicDeltaYears] = useState(0);
+  const [cosmicPlaying, setCosmicPlaying] = useState(false);
+  const [epochPanelOpen, setEpochPanelOpen] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 1024
+  );
+  const cosmicState = useMemo(
+    () => computeCosmicState(cosmicDeltaYears),
+    [cosmicDeltaYears]
+  );
+  const cosmicSliderVal = useMemo(
+    () => deltaYearsToSlider(cosmicDeltaYears),
+    [cosmicDeltaYears]
+  );
 
   const [layers, setLayers] = useState({
     stars: true,
@@ -289,6 +321,48 @@ function OuterSpacePage() {
   useEffect(() => {
     engineRef.current?.selectObjectById(selectedId);
   }, [selectedId]);
+
+  // Sync projected cosmic epoch to Three.js Outer Space engine
+  useEffect(() => {
+    engineRef.current?.setCosmicDeltaYears(cosmicDeltaYears);
+  }, [cosmicDeltaYears]);
+
+  // Smooth logarithmic cosmic expansion time-lapse (0 yr -> +10 Gyr) with clean unmount cancellation
+  useEffect(() => {
+    if (!cosmicPlaying) return undefined;
+    let rafId = null;
+    let lastMs = performance.now();
+    let sliderPos = deltaYearsToSlider(cosmicDeltaYears);
+    if (sliderPos >= 0.999) {
+      sliderPos = 0;
+    }
+
+    const tick = (nowMs) => {
+      if (document.hidden) {
+        lastMs = nowMs;
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) * 0.001));
+      lastMs = nowMs;
+      // Smooth full sweep from Present -> +10 Gyr in ~24 seconds along log slider
+      sliderPos = Math.min(1, sliderPos + dt / 24);
+      const nextYears =
+        sliderPos >= 1 ? MAX_COSMIC_DELTA_YEARS : sliderToDeltaYears(sliderPos);
+      setCosmicDeltaYears(nextYears);
+      if (sliderPos >= 1) {
+        setCosmicPlaying(false);
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cosmicPlaying]);
 
   // Close top search dropdown on outside click or Escape
   useEffect(() => {
@@ -888,7 +962,176 @@ function OuterSpacePage() {
         </div>
       )}
 
-      {/* Unified Bottom HUD Dock: Layer Toggles (incl. Green Belt) + Camera/Zoom/Speed Controls */}
+      {/* Compact Obsidian Glass Cosmic Epoch & Expansion Panel (Bottom-Left, zero HUD collision) */}
+      {epochPanelOpen && (
+        <div className="pointer-events-none fixed bottom-[76px] left-4 z-20 w-[21.5rem] max-w-[calc(100vw-2rem)]">
+          <section
+            style={GLASS_SURFACE}
+            aria-label="Cosmic Epoch and LCDM Expansion Controls"
+            className="pointer-events-auto rounded-2xl p-3.5 text-white"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Clock size={13} className="shrink-0 text-violet-300" />
+                <h2 className="truncate font-mono text-[10.5px] font-semibold tracking-wider text-slate-100 uppercase">
+                  Cosmic Epoch
+                </h2>
+                <span className="truncate rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-violet-200">
+                  {formatCosmicEpoch(cosmicDeltaYears)}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCosmicPlaying((p) => !p)}
+                  aria-label={cosmicPlaying ? "Pause cosmic time-lapse" : "Play cosmic time-lapse"}
+                  title={cosmicPlaying ? "Pause cosmic time-lapse" : "Play future projection (0 -> +10 Gyr)"}
+                  style={cosmicPlaying ? ACTIVE_COSMO_PILL : undefined}
+                  className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+                    cosmicPlaying
+                      ? "text-violet-200"
+                      : "border-white/10 bg-white/[0.05] text-slate-300 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {cosmicPlaying ? <Pause size={11} /> : <Play size={11} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCosmicPlaying(false);
+                    setCosmicDeltaYears(0);
+                  }}
+                  aria-label="Reset epoch to Present"
+                  title="Reset to Present (0 yr)"
+                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <RotateCcw size={11} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEpochPanelOpen(false)}
+                  aria-label="Collapse Cosmic Epoch panel"
+                  title="Collapse panel"
+                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <ChevronDown size={12} />
+                </button>
+              </div>
+            </div>
+
+            {/* Quick-Jump Epoch Presets */}
+            <div className="mb-2.5 grid grid-cols-3 gap-1">
+              {COSMIC_EPOCH_PRESETS.map((preset) => {
+                const isSelected =
+                  preset.deltaYears === 0
+                    ? cosmicDeltaYears === 0
+                    : Math.abs(cosmicDeltaYears - preset.deltaYears) /
+                        preset.deltaYears <
+                      0.015;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setCosmicPlaying(false);
+                      setCosmicDeltaYears(preset.deltaYears);
+                    }}
+                    style={isSelected ? ACTIVE_COSMO_PILL : undefined}
+                    className={`cursor-pointer rounded-lg border px-1.5 py-1 font-mono text-[9.5px] font-semibold tracking-wide transition-colors ${
+                      isSelected
+                        ? "text-violet-100"
+                        : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:bg-white/[0.08] hover:text-white"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Smooth Logarithmic Future Scrubber */}
+            <div className="mb-2.5 flex items-center gap-2">
+              <span className="font-mono text-[9px] text-slate-400">0</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.001}
+                value={cosmicSliderVal}
+                aria-label="Cosmic future projection time scrubber"
+                onChange={(e) => {
+                  setCosmicPlaying(false);
+                  setCosmicDeltaYears(sliderToDeltaYears(parseFloat(e.target.value)));
+                }}
+                className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-white/15 accent-violet-400"
+              />
+              <span className="font-mono text-[9px] text-slate-400">+10 Gyr</span>
+            </div>
+
+            {/* Live Planck-2018 LCDM + Local Group Telemetry Grid */}
+            <div className="mb-2 grid grid-cols-2 gap-1.5">
+              <div className="rounded-xl border border-white/[0.07] bg-black/35 px-2.5 py-1.5">
+                <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
+                  Scale Factor a(t)
+                </p>
+                <p className="font-mono text-xs font-semibold tabular-nums text-white">
+                  {cosmicState.scaleFactor.toFixed(
+                    cosmicState.scaleFactor < 1.01 ? 6 : 3
+                  )}
+                  ×{" "}
+                  <span className="text-[10px] font-normal text-violet-300">
+                    +{cosmicState.expansionPercent.toFixed(
+                      cosmicState.expansionPercent < 1 ? 3 : 1
+                    )}
+                    %
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.07] bg-black/35 px-2.5 py-1.5">
+                <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
+                  Hubble H(t)
+                </p>
+                <p className="font-mono text-xs font-semibold tabular-nums text-sky-200">
+                  {cosmicState.hubbleParameter.toFixed(2)}{" "}
+                  <span className="text-[9.5px] font-normal text-slate-400">
+                    km/s/Mpc
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.07] bg-black/35 px-2.5 py-1.5">
+                <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
+                  CMB Temp
+                </p>
+                <p className="font-mono text-xs font-semibold tabular-nums text-amber-200">
+                  {cosmicState.cmbTempK.toFixed(4)}{" "}
+                  <span className="text-[9.5px] font-normal text-slate-400">K</span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/[0.07] bg-black/35 px-2.5 py-1.5">
+                <p className="font-mono text-[8.5px] tracking-wider text-slate-400 uppercase">
+                  M31 Distance
+                </p>
+                <p className="truncate font-mono text-xs font-semibold tabular-nums text-emerald-200">
+                  {cosmicState.m31IsMerged
+                    ? "Milkomeda"
+                    : `${cosmicState.m31DistanceMly.toFixed(
+                        cosmicState.m31DistanceMly > 2.5 ? 4 : 2
+                      )} Mly`}
+                </p>
+              </div>
+            </div>
+
+            {/* Physical Binding Distinction Note Badge */}
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1 text-[9.5px] text-slate-300">
+              <span className="truncate">
+                Local Group bound by gravity · Deep field expanding via ΛCDM
+              </span>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Unified Bottom HUD Dock: Layer Toggles (incl. Green Belt) + Camera/Zoom/Speed/Epoch Controls */}
       <div className="pointer-events-none fixed inset-x-4 bottom-4 z-20 flex justify-center">
         <div
           style={DOCK_SURFACE}
@@ -1003,6 +1246,31 @@ function OuterSpacePage() {
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setEpochPanelOpen((v) => !v)}
+              aria-pressed={epochPanelOpen}
+              title="Toggle Cosmic Epoch & LCDM Expansion projection controls"
+              style={epochPanelOpen || cosmicDeltaYears > 0 ? ACTIVE_COSMO_PILL : undefined}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10px] font-semibold tracking-wider transition-colors ${
+                epochPanelOpen || cosmicDeltaYears > 0
+                  ? "text-violet-100"
+                  : "border-white/[0.08] bg-white/[0.03] text-slate-400 hover:bg-white/[0.08] hover:text-white"
+              }`}
+            >
+              <Clock
+                size={12}
+                className={
+                  epochPanelOpen || cosmicDeltaYears > 0
+                    ? "text-violet-300"
+                    : "text-slate-400"
+                }
+              />
+              <span>
+                {cosmicDeltaYears > 0 ? formatCosmicEpoch(cosmicDeltaYears) : "Epoch"}
+              </span>
+            </button>
 
             <button
               type="button"

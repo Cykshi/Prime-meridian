@@ -1626,13 +1626,13 @@ export function useCesiumViewer(
       };
       canvasEl.addEventListener("webglcontextlost", handleContextLost, false);
       canvasEl.addEventListener("webglcontextrestored", handleContextRestored, false);
-      // Crisp HiDPI rendering + FXAA anti-aliasing for sharp borders, coastlines, trade routes & pins
-      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.75);
-      viewer.scene.globe.maximumScreenSpaceError = 2.0;
+      // Balanced resolution & lean post-processing pipeline for steady 60fps spinning/zooming across all GPUs
+      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.15);
+      viewer.scene.globe.maximumScreenSpaceError = 2.5;
       viewer.scene.fog.enabled = false;
-      viewer.scene.highDynamicRange = true;
+      viewer.scene.highDynamicRange = false;
       if (viewer.scene.postProcessStages?.fxaa) {
-        viewer.scene.postProcessStages.fxaa.enabled = true;
+        viewer.scene.postProcessStages.fxaa.enabled = false;
       }
       baseLayerRef.current =
         viewer.imageryLayers.length > 0 ? viewer.imageryLayers.get(0) : null;
@@ -3583,7 +3583,7 @@ export function useCesiumViewer(
     });
 
     const onPreUpdate = () => {
-      if (viewer.isDestroyed() || !isAutoRotatingRef.current) return;
+      if (document.hidden || viewer.isDestroyed() || !isAutoRotatingRef.current) return;
       const now = performance.now();
       const dtSec = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;

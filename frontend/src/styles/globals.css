@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+/* Cap extreme glass blur radii so layered HUD panels stay silky 60fps over live WebGL canvases */
+@theme {
+  --blur-lg: 8px;
+  --blur-xl: 10px;
+  --blur-2xl: 12px;
+}
+
 :root,
 html {
   color-scheme: dark;

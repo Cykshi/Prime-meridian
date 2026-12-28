@@ -56,8 +56,12 @@ function OverviewSpaceBackdrop() {
 
     const pointer = { targetX: 0, targetY: 0, x: 0, y: 0 };
 
+    let cachedZenithGrad = null;
+    let cachedLimbGrad = null;
+    let cachedLimbTopY = 0;
+
     const handleResize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       width = Math.max(1, window.innerWidth);
       height = Math.max(1, window.innerHeight);
       canvas.width = Math.round(width * dpr);
@@ -65,6 +69,36 @@ function OverviewSpaceBackdrop() {
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Cache heavy full-viewport radial gradients on resize instead of reallocating every frame
+      cachedZenithGrad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.08,
+        20,
+        width * 0.5,
+        height * 0.35,
+        Math.max(width, height) * 0.85
+      );
+      cachedZenithGrad.addColorStop(0, "rgba(18, 34, 62, 0.24)");
+      cachedZenithGrad.addColorStop(0.55, "rgba(7, 13, 26, 0.08)");
+      cachedZenithGrad.addColorStop(1, "rgba(3, 6, 12, 0)");
+
+      const limbCx = width * 0.5;
+      const limbRadius = Math.max(width * 1.15, 1150);
+      const limbCy = height + limbRadius - Math.min(96, height * 0.11);
+      cachedLimbTopY = Math.max(0, height - 290);
+      cachedLimbGrad = ctx.createRadialGradient(
+        limbCx,
+        limbCy,
+        limbRadius - 12,
+        limbCx,
+        limbCy,
+        limbRadius + 165
+      );
+      cachedLimbGrad.addColorStop(0.0, "rgba(186, 226, 255, 0.22)");
+      cachedLimbGrad.addColorStop(0.18, "rgba(56, 152, 232, 0.14)");
+      cachedLimbGrad.addColorStop(0.52, "rgba(18, 68, 138, 0.06)");
+      cachedLimbGrad.addColorStop(1.0, "rgba(3, 6, 12, 0)");
     };
 
     const handlePointerMove = (e) => {
@@ -77,9 +111,21 @@ function OverviewSpaceBackdrop() {
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
 
     let lastMs = performance.now();
+    let lastDrawMs = 0;
 
     const draw = (nowMs) => {
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) * 0.001));
+      if (document.hidden) {
+        lastMs = nowMs;
+        rafId = window.requestAnimationFrame(draw);
+        return;
+      }
+      // Smooth 30fps cap for slow-drifting ambient starfield backdrop (cuts compositor work in half)
+      if (nowMs - lastDrawMs < 32) {
+        rafId = window.requestAnimationFrame(draw);
+        return;
+      }
+      lastDrawMs = nowMs;
+      const dt = Math.min(0.08, Math.max(0.001, (nowMs - lastMs) * 0.001));
       lastMs = nowMs;
       const tSec = nowMs * 0.001;
 
@@ -90,20 +136,11 @@ function OverviewSpaceBackdrop() {
       ctx.fillStyle = "#03060c";
       ctx.fillRect(0, 0, width, height);
 
-      // 2. Subtle deep-sky zenith atmospheric depth
-      const zenithGrad = ctx.createRadialGradient(
-        width * 0.5 + pointer.x * 18,
-        height * 0.08,
-        20,
-        width * 0.5,
-        height * 0.35,
-        Math.max(width, height) * 0.85
-      );
-      zenithGrad.addColorStop(0, "rgba(18, 34, 62, 0.24)");
-      zenithGrad.addColorStop(0.55, "rgba(7, 13, 26, 0.08)");
-      zenithGrad.addColorStop(1, "rgba(3, 6, 12, 0)");
-      ctx.fillStyle = zenithGrad;
-      ctx.fillRect(0, 0, width, height);
+      // 2. Subtle deep-sky zenith atmospheric depth (cached gradient)
+      if (cachedZenithGrad) {
+        ctx.fillStyle = cachedZenithGrad;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       // 3. Ultra-faint astronomical meridian / declination coordinate arcs (opacity ~0.06)
       ctx.save();
@@ -154,26 +191,15 @@ function OverviewSpaceBackdrop() {
         ctx.fill();
       }
 
-      // 5. Realistic Rayleigh atmospheric horizon limb glow along the bottom edge
+      // 5. Realistic Rayleigh atmospheric horizon limb glow along the bottom edge (cached gradient)
       const limbCx = width * 0.5 - pointer.x * 14;
       const limbRadius = Math.max(width * 1.15, 1150);
       const limbCy = height + limbRadius - Math.min(96, height * 0.11);
 
-      const limbGlow = ctx.createRadialGradient(
-        limbCx,
-        limbCy,
-        limbRadius - 12,
-        limbCx,
-        limbCy,
-        limbRadius + 165
-      );
-      limbGlow.addColorStop(0.0, "rgba(186, 226, 255, 0.22)");
-      limbGlow.addColorStop(0.18, "rgba(56, 152, 232, 0.14)");
-      limbGlow.addColorStop(0.52, "rgba(18, 68, 138, 0.06)");
-      limbGlow.addColorStop(1.0, "rgba(3, 6, 12, 0)");
-
-      ctx.fillStyle = limbGlow;
-      ctx.fillRect(0, Math.max(0, height - 290), width, 290);
+      if (cachedLimbGrad) {
+        ctx.fillStyle = cachedLimbGrad;
+        ctx.fillRect(0, cachedLimbTopY, width, height - cachedLimbTopY);
+      }
 
       // Razor-thin luminous horizon rim arc
       ctx.save();

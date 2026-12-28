@@ -1003,7 +1003,7 @@ export function createSpaceEnvironmentMap(renderer) {
  */
 export function createKuiperBeltParticleField(circularPointTex, auToSceneRadiusFn) {
   const rng = createRng(91827);
-  const count = 8600;
+  const count = 4200;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -1040,7 +1040,7 @@ export function createKuiperBeltParticleField(circularPointTex, auToSceneRadiusF
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: circularPointTex },
-      uOpacity: { value: 0.42 },
+      uOpacity: { value: 0.48 },
     },
     vertexShader: `
       attribute vec3 aColor;
@@ -1078,7 +1078,7 @@ export function createKuiperBeltParticleField(circularPointTex, auToSceneRadiusF
  */
 export function createOortCloudParticleShell(circularPointTex) {
   const rng = createRng(63419);
-  const count = 6000;
+  const count = 2800;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -1110,7 +1110,7 @@ export function createOortCloudParticleShell(circularPointTex) {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: circularPointTex },
-      uOpacity: { value: 0.21 },
+      uOpacity: { value: 0.26 },
     },
     vertexShader: `
       attribute vec3 aColor;

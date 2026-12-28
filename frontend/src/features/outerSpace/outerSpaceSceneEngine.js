@@ -8,6 +8,7 @@ import {
   OUTER_SPACE_TEXTURE_URLS,
 } from "./outerSpaceCatalog.js";
 import { computeSchwarzschildDilation } from "../../physics/physicsConstants.js";
+import { computeCosmicState } from "../../utils/cosmologyPhysics.js";
 import {
   createBlackHoleObject,
   createCircularStarPointTexture,
@@ -110,7 +111,8 @@ export function createOuterSpaceEngine(container, callbacks) {
     antialias: true,
     powerPreference: "high-performance",
   });
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  // Cap DPR at 1.25 for crisp visuals without 4x retina fragment fill bottlenecks
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -118,20 +120,20 @@ export function createOuterSpaceEngine(container, callbacks) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   container.appendChild(renderer.domElement);
 
-  // WebGL2 HDR MSAA render target (samples: 4 + HalfFloatType) for crisp orbital rings, horizons & filmic HDR roll-off
+  // Lightweight HDR render target (samples: 0) + half-res UnrealBloomPass (~6x lower GPU fill, identical crisp look)
   const msaaTarget = new THREE.WebGLRenderTarget(
-    Math.round(width * pixelRatio),
-    Math.round(height * pixelRatio),
+    Math.max(1, Math.round(width * pixelRatio)),
+    Math.max(1, Math.round(height * pixelRatio)),
     {
       type: THREE.HalfFloatType,
-      samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+      samples: 0,
     }
   );
   const composer = new EffectComposer(renderer, msaaTarget);
   composer.setPixelRatio(pixelRatio);
   composer.addPass(new RenderPass(scene, camera));
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(width, height),
+    new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
     0.34,
     0.46,
     1.12 // Strict HDR photographic bloom: ONLY black hole photon rings, hot star cores & pulsar beams
@@ -279,6 +281,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     if (obj.kind === "milky-way") {
       const mw = createVolumetricGalaxyObject(obj, circularStarTex, puffTex);
       mw.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      mw.group.rotation.order = "XZY";
       mw.group.rotation.set(0.21, 0, -0.09);
       layerGroups.galaxies.add(mw.group);
       milkyWayGroup = mw.group;
@@ -286,6 +289,7 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: mw.group,
         hitSphere: null,
+        basePos: new THREE.Vector3(...obj.scenePos),
         worldPos: new THREE.Vector3(...obj.scenePos),
         layerKey: "galaxies",
       });
@@ -300,6 +304,7 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: gal.group,
         hitSphere: gal.hitSphere,
+        basePos: new THREE.Vector3(...obj.scenePos),
         worldPos: new THREE.Vector3(...obj.scenePos),
         layerKey: "galaxies",
       });
@@ -315,7 +320,8 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: bh.group,
         hitSphere: bh.hitSphere,
-        worldPos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...obj.scenePos),
+        worldPos: bh.worldPos,
         layerKey: "blackHoles",
       });
     } else if (obj.kind === "pulsar") {
@@ -327,6 +333,7 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: p.group,
         hitSphere: p.hitSphere,
+        basePos: new THREE.Vector3(...obj.scenePos),
         worldPos: new THREE.Vector3(...obj.scenePos),
         layerKey: "blackHoles",
       });
@@ -338,6 +345,7 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: neb.group,
         hitSphere: neb.hitSphere,
+        basePos: new THREE.Vector3(...obj.scenePos),
         worldPos: new THREE.Vector3(...obj.scenePos),
         layerKey: "nebulae",
       });
@@ -359,6 +367,7 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: st.group,
         hitSphere: st.hitSphere,
+        basePos: new THREE.Vector3(...obj.scenePos),
         worldPos: new THREE.Vector3(...obj.scenePos),
         layerKey: "stars",
       });
@@ -412,6 +421,59 @@ export function createOuterSpaceEngine(container, callbacks) {
     };
     objectRegistry.set(obj.id, entry);
     orbitingBodies.push(entry);
+  }
+
+  // === 2B. COSMIC EXPANSION & GALACTIC KINEMATICS PARTITIONING ===
+  // Strictly separate gravitationally bound systems (NO Hubble expansion) from unbound deep-field objects (r(t) = a(t) * r0).
+  const UNBOUND_DEEP_FIELD_IDS = new Set([
+    "centaurus-a",
+    "whirlpool-galaxy",
+    "sombrero-galaxy",
+    "m87-star",
+    "ton-618",
+  ]);
+  const galacticBoundEntries = [];
+  const unboundDeepFieldEntries = [];
+  const unboundTintMaterials = [];
+  let andromedaEntry = null;
+
+  for (const entry of objectRegistry.values()) {
+    if (!entry.basePos || entry.obj.orbitRadius) continue;
+    const id = entry.obj.id;
+    if (id === "milky-way" || id === "sagittarius-a") continue;
+
+    if (id === "andromeda") {
+      andromedaEntry = entry;
+    } else if (UNBOUND_DEEP_FIELD_IDS.has(id)) {
+      unboundDeepFieldEntries.push(entry);
+      entry.group.traverse((node) => {
+        if (node.material?.uniforms?.uTint) {
+          unboundTintMaterials.push(node.material.uniforms.uTint.value);
+        }
+      });
+    } else {
+      // Bound Milky Way stars, nebulae, Cygnus X-1, Crab Pulsar — differentially rotate around Sgr A*
+      const distFromCore = Math.hypot(entry.basePos.x, entry.basePos.z);
+      const radiusRatio = Math.max(0.45, Math.min(2.2, distFromCore / 285));
+      galacticBoundEntries.push({ entry, radiusRatio });
+    }
+  }
+
+  // Milky Way galactic pole axis matching milkyWayGroup tilt (0.21, 0, -0.09)
+  const galacticSpinAxis = new THREE.Vector3(0, 1, 0)
+    .applyEuler(new THREE.Euler(0.21, 0, -0.09, "XZY"))
+    .normalize();
+  const baseWebLineColor = new THREE.Color("#94a3b8");
+  const baseWebPtColor = new THREE.Color("#cbd5e1");
+  const redshiftWarmTint = new THREE.Color("#ffbfa0");
+  const tmpTintColor = new THREE.Color(1, 1, 1);
+
+  let targetCosmicDeltaYears = 0;
+  let currentCosmicDeltaYears = 0;
+  let cosmicStateCache = computeCosmicState(0);
+
+  function setCosmicDeltaYears(deltaYears) {
+    targetCosmicDeltaYears = Number.isFinite(deltaYears) ? deltaYears : 0;
   }
 
   // Register floating 3D name tags for all flagship objects (shown ONLY when `Labels` is toggled ON)
@@ -1265,11 +1327,14 @@ export function createOuterSpaceEngine(container, callbacks) {
   const handleResize = () => {
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
+    const pr = Math.min(window.devicePixelRatio || 1, 1.25);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(pr);
     renderer.setSize(w, h);
+    composer.setPixelRatio(pr);
     composer.setSize(w, h);
-    bloomPass.resolution.set(w, h);
+    bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
   };
 
   domEl.style.cursor = "grab";
@@ -1287,9 +1352,33 @@ export function createOuterSpaceEngine(container, callbacks) {
   const tmpCamLocal = new THREE.Vector3();
 
   const loop = (nowMs) => {
+    if (document.hidden) {
+      lastFrameMs = nowMs;
+      rafId = window.requestAnimationFrame(loop);
+      return;
+    }
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) * 0.001));
     lastFrameMs = nowMs;
     elapsedSec += dtSec;
+
+    // 0. Smoothly apply LCDM Cosmic Expansion & Local Group / Galactic Kinematics
+    const deltaDiff = targetCosmicDeltaYears - currentCosmicDeltaYears;
+    if (Math.abs(deltaDiff) > 10) {
+      currentCosmicDeltaYears += deltaDiff * Math.min(1, dtSec * 7.5);
+      if (Math.abs(targetCosmicDeltaYears - currentCosmicDeltaYears) < Math.max(500, Math.abs(targetCosmicDeltaYears) * 0.0005)) {
+        currentCosmicDeltaYears = targetCosmicDeltaYears;
+      }
+      cosmicStateCache = computeCosmicState(currentCosmicDeltaYears);
+    } else if (currentCosmicDeltaYears !== targetCosmicDeltaYears) {
+      currentCosmicDeltaYears = targetCosmicDeltaYears;
+      cosmicStateCache = computeCosmicState(currentCosmicDeltaYears);
+    }
+
+    const scaleFactor = cosmicStateCache.scaleFactor;
+    const m31Frac = cosmicStateCache.m31DistanceFraction;
+    // Continuous subtle live galactic drift even at Present (0 yr) so outer space feels alive
+    const liveGalacticDriftRad = elapsedSec * 0.0022;
+    const epochGalacticRad = cosmicStateCache.galacticAngleRad;
 
     // 1. Animate spectral stellar photospheres & subtle exoplanet cloud / jet drift
     for (let i = 0; i < animatedStarMaterials.length; i += 1) {
@@ -1315,9 +1404,55 @@ export function createOuterSpaceEngine(container, callbacks) {
       animatedJetMaterials[i].uniforms.uTime.value = elapsedSec;
     }
 
-    // 3. Galaxies remain majestically still (imperceptible 0.0003 rad/s drift, ZERO pinwheel spinning!)
+    // 3. Apply bound galactic rotation, M31 Local Group infall, and unbound LCDM Hubble expansion
     if (milkyWayGroup) {
-      milkyWayGroup.rotation.y += dtSec * 0.0003;
+      milkyWayGroup.rotation.y = epochGalacticRad + liveGalacticDriftRad;
+    }
+    if (isolatedStarSystemHostId === null) {
+      // Bound Milky Way stars & nebulae rotate around Sgr A* — NEVER expanded by a(t)
+      for (let i = 0; i < galacticBoundEntries.length; i += 1) {
+        const { entry, radiusRatio } = galacticBoundEntries[i];
+        const ang = (epochGalacticRad / radiusRatio) + liveGalacticDriftRad;
+        entry.worldPos.copy(entry.basePos).applyAxisAngle(galacticSpinAxis, ang);
+        entry.group.position.copy(entry.worldPos);
+      }
+      if (nasaStarfieldPoints) {
+        nasaStarfieldPoints.setRotationFromAxisAngle(
+          galacticSpinAxis,
+          epochGalacticRad + liveGalacticDriftRad
+        );
+      }
+      // Andromeda (M31): gravitationally bound to Local Group -> moves INWARD along approach vector toward Milkomeda
+      if (andromedaEntry) {
+        andromedaEntry.worldPos.copy(andromedaEntry.basePos).multiplyScalar(m31Frac);
+        andromedaEntry.group.position.copy(andromedaEntry.worldPos);
+        if (andromedaEntry.obj.tiltRad) {
+          andromedaEntry.group.rotation.y =
+            andromedaEntry.obj.tiltRad[1] + epochGalacticRad * 0.45 + elapsedSec * 0.0018;
+        }
+      }
+      // Unbound Deep-Field Galaxies, Quasars & Cosmic Web -> r(t) = a(t) * r0 + subtle cosmological redshift tint
+      const redshiftFrac = THREE.MathUtils.clamp((scaleFactor - 1.0) / 1.15, 0, 0.72);
+      tmpTintColor.setRGB(1, 1, 1).lerp(redshiftWarmTint, redshiftFrac * 0.55);
+      for (let i = 0; i < unboundDeepFieldEntries.length; i += 1) {
+        const entry = unboundDeepFieldEntries[i];
+        entry.worldPos.copy(entry.basePos).multiplyScalar(scaleFactor);
+        entry.group.position.copy(entry.worldPos);
+      }
+      for (let i = 0; i < unboundTintMaterials.length; i += 1) {
+        unboundTintMaterials[i].copy(tmpTintColor);
+      }
+      cosmicWebMesh.scale.setScalar(scaleFactor);
+      if (cosmicWebMesh.userData?.lineMat) {
+        cosmicWebMesh.userData.lineMat.color
+          .copy(baseWebLineColor)
+          .lerp(redshiftWarmTint, redshiftFrac * 0.45);
+      }
+      if (cosmicWebMesh.userData?.ptMat) {
+        cosmicWebMesh.userData.ptMat.color
+          .copy(baseWebPtColor)
+          .lerp(redshiftWarmTint, redshiftFrac * 0.5);
+      }
     }
 
     // 4. Update orbiting exoplanets (static flagship + dynamically mounted NASA star system)
@@ -1691,6 +1826,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     setTrackingPaused: (paused) => {
       isTrackingPaused = Boolean(paused);
     },
+    setCosmicDeltaYears,
     setLayerVisibility,
     selectObjectById: (id) => {
       selectedId = id || null;

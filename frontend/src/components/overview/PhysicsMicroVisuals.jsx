@@ -34,7 +34,7 @@ function useVisiblePhysicsCanvas(canvasRef, drawFrame) {
       const rect = canvas.getBoundingClientRect();
       width = Math.max(1, Math.round(rect.width));
       height = Math.max(1, Math.round(rect.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -44,6 +44,11 @@ function useVisiblePhysicsCanvas(canvasRef, drawFrame) {
     const tick = (nowMs) => {
       if (!isVisible) {
         rafId = null;
+        return;
+      }
+      if (document.hidden) {
+        lastMs = nowMs;
+        rafId = window.requestAnimationFrame(tick);
         return;
       }
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) * 0.001));
