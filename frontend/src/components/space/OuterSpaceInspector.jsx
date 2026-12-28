@@ -496,14 +496,19 @@ function OuterSpaceInspector({
           </button>
 
           {obj.id === "solar-system" && onOpenSolarSystem && (
-            <button
-              type="button"
-              onClick={onOpenSolarSystem}
-              className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-amber-300/50 bg-amber-400/15 px-3.5 py-2.5 text-[11px] font-semibold tracking-wider text-amber-50 uppercase shadow-[0_0_16px_rgba(251,191,36,0.2)] transition-all duration-150 ease-out hover:border-amber-300/80 hover:bg-amber-400/25 hover:text-white hover:shadow-[0_0_20px_rgba(251,191,36,0.38)] active:scale-[0.98]"
-            >
-              <Globe2 size={13} className="shrink-0 text-amber-300" />
-              <span>OPEN SOLAR SYSTEM</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onOpenSolarSystem}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-amber-300/50 bg-amber-400/15 px-3.5 py-2.5 text-[11px] font-semibold tracking-wider text-amber-50 uppercase shadow-[0_0_16px_rgba(251,191,36,0.2)] transition-all duration-150 ease-out hover:border-amber-300/80 hover:bg-amber-400/25 hover:text-white hover:shadow-[0_0_20px_rgba(251,191,36,0.38)] active:scale-[0.98]"
+              >
+                <Globe2 size={13} className="shrink-0 text-amber-300" />
+                <span>OPEN SOLAR SYSTEM</span>
+              </button>
+              <p className="px-1 text-center font-mono text-[9px] leading-snug text-slate-400">
+                Enlarged galactic marker · True heliopause ~120 AU (0.0019 ly) vs. 26,670 ly to Sgr A*
+              </p>
+            </>
           )}
 
           {systemHostObj && onViewSystem && (

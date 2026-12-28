@@ -396,39 +396,206 @@ function createRestrainedSolMesh() {
 }
 
 /**
- * Build the complete 6-layer Sol mini Solar System orrery for Outer Space focus view.
+ * Procedural 128x128 feathered interstellar cloud-wisp sprite (zero hard circular rim,
+ * zero square border artifacts — alpha reaches 0 well inside the quad edge).
  */
-export function createSolMiniSystem(circularStarTex) {
+function createInterstellarWispTexture() {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(size, size);
+  const half = size * 0.5;
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dx = (x + 0.5 - half) / half;
+      const dy = (y + 0.5 - half) / half;
+      const r2 = dx * dx + dy * dy;
+      const r = Math.sqrt(r2);
+      const idx = (y * size + x) * 4;
+      if (r >= 0.96) {
+        img.data[idx + 3] = 0;
+        continue;
+      }
+      // Patchy organic cloud modulation (no uniform circle)
+      const p1 = 0.5 + 0.5 * Math.sin(dx * 3.7 + dy * 2.3 + 0.6) * Math.cos(dy * 4.1 - dx * 1.9);
+      const p2 = 0.5 + 0.5 * Math.sin(dx * 6.9 - dy * 5.4 + 1.8) * Math.cos(dx * 5.2 + dy * 6.3);
+      const patch = 0.52 + 0.34 * p1 + 0.14 * p2;
+      const radial = Math.exp(-4.8 * r2) * Math.pow(Math.max(0, 1 - r / 0.96), 2.35);
+      const a = Math.max(0, Math.min(1, radial * patch));
+
+      img.data[idx] = 255;
+      img.data[idx + 1] = 255;
+      img.data[idx + 2] = 255;
+      img.data[idx + 3] = Math.round(a * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Gently noise-deformed asymmetric heliopause cavity geometry:
+ * compressed subtly on upwind bow (+X), stretched organically into a diffuse trailing flank (-X).
+ */
+function createAsymmetricMistShellGeo(baseRadius, seedOffset = 0) {
+  const geo = new THREE.IcosahedronGeometry(baseRadius, 3);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const len = Math.max(1e-5, Math.hypot(vx, vy, vz));
+    const nx = vx / len;
+    const ny = vy / len;
+    const nz = vz / len;
+
+    // Upwind bow (+X) slightly compressed (~0.94); downwind tail (-X) stretched softly (~1.26)
+    const tailFactor = nx < 0 ? 1.0 + Math.pow(-nx, 1.35) * 0.28 : 1.0 - nx * 0.06;
+    // Smooth low-frequency organic surface undulation so the volume never looks spherical
+    const undul =
+      1.0 +
+      0.065 * Math.sin(nx * 3.1 + nz * 2.6 + seedOffset) * Math.cos(ny * 2.9 - seedOffset * 0.7) +
+      0.04 * Math.cos(nz * 4.4 - nx * 2.2 + seedOffset * 1.3);
+
+    const sx = tailFactor * undul;
+    const sy = 0.88 * undul;
+    const sz = (0.98 + (nx < 0 ? (-nx) * 0.08 : 0)) * undul;
+    pos.setXYZ(i, vx * sx, vy * sy, vz * sz);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const MIST_VOLUME_VERT = `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vObjPos;
+  void main() {
+    vObjPos = position;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const MIST_VOLUME_FRAG = `
+  uniform float uTime;
+  uniform float uBaseOpacity;
+  uniform float uOpacityGain;
+  uniform float uNoiseScale;
+  uniform float uSeed;
+  uniform vec3 uOuterColor;
+  uniform vec3 uMidColor;
+  uniform vec3 uInnerColor;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vObjPos;
+
+  float hash31(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+
+  float noise3(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
+          mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+      mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+          mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
+      f.z
+    );
+  }
+
+  float fbm3Mist(vec3 p) {
+    float v = 0.52 * noise3(p);
+    p = p * 2.07 + vec3(1.7, -2.3, 1.1);
+    v += 0.30 * noise3(p);
+    p = p * 2.09 + vec3(-1.9, 1.4, -2.1);
+    v += 0.18 * noise3(p);
+    return v;
+  }
+
+  void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(vViewDir);
+    float ndotv = max(dot(N, V), 0.0);
+
+    // Opposite of Fresnel: smoothly fade OUT to 0.0 before the geometry silhouette edge (ZERO circular border!)
+    float edgeFade = pow(ndotv, 1.85);
+    // Gentle inner hollow-out near center-of-disk view rays so Sun, inner planets & Green Belt stay crystal clear
+    float centerHollow = 1.0 - 0.58 * smoothstep(0.68, 0.99, ndotv);
+
+    // Slowly drifting 3D domain-warped FBM mist clouds
+    vec3 p = vObjPos * uNoiseScale + vec3(uTime * 0.014, -uTime * 0.009, uTime * 0.011) + vec3(uSeed);
+    vec3 warp = vec3(
+      noise3(p * 0.85 + vec3(3.1, 1.7, 0.0)) - 0.5,
+      noise3(p * 0.85 + vec3(0.0, 4.2, 2.5)) - 0.5,
+      noise3(p * 0.85 + vec3(2.4, 0.0, 5.1)) - 0.5
+    );
+    float mist = fbm3Mist(p + warp * 1.15);
+    float wisps = smoothstep(0.24, 0.82, mist);
+
+    // Upwind bow (+X) slightly denser & brighter than trailing downwind tail (-X)
+    vec3 dir = normalize(vObjPos + vec3(1e-5));
+    float bowBias = mix(0.66, 1.18, smoothstep(-0.85, 0.85, dir.x));
+
+    vec3 col = mix(uOuterColor, uMidColor, smoothstep(0.28, 0.68, mist));
+    col = mix(col, uInnerColor, smoothstep(0.68, 0.92, mist) * 0.45);
+
+    float alpha = edgeFade * centerHollow * wisps * bowBias * uBaseOpacity * uOpacityGain;
+    if (alpha < 0.002) discard;
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.14));
+  }
+`;
+
+/**
+ * Build the complete 6-layer Sol mini Solar System orrery designed to live permanently
+ * on the live Milky Way `solar-system` anchor node with smooth distance-aware LOD.
+ */
+export function createSolMiniSystem(circularStarTex, { scale = 0.28 } = {}) {
   const root = new THREE.Group();
-  root.visible = false;
+  root.scale.setScalar(scale);
+  root.visible = true;
 
   const ownedTextures = [];
   const ownedGeos = [];
   const ownedMats = [];
 
-  // === LAYER 1: CENTRAL SUN (SOL) + RESTRAINED CORONA + LOCAL LIGHT ===
+  // === LAYER 1: CENTRAL SUN (SOL) + COMPACT RESTRAINED CORONA + LOCAL LIGHT ===
   const sol = createRestrainedSolMesh();
+  sol.mesh.renderOrder = 6;
   root.add(sol.mesh);
   ownedGeos.push(sol.mesh.geometry);
   ownedMats.push(sol.mat);
 
-  const coronaTex = createSoftGlowTexture([1.0, 0.96, 0.86], [0.98, 0.68, 0.28]);
+  const coronaTex = createSoftGlowTexture([1.0, 0.95, 0.84], [0.98, 0.68, 0.28]);
   ownedTextures.push(coronaTex);
   const coronaMat = new THREE.SpriteMaterial({
     map: coronaTex,
     blending: THREE.AdditiveBlending,
     transparent: true,
-    opacity: 0.44,
+    opacity: 0.34,
     depthWrite: false,
     toneMapped: false,
   });
   ownedMats.push(coronaMat);
   const coronaSprite = new THREE.Sprite(coronaMat);
-  coronaSprite.scale.set(13.5, 13.5, 1);
+  coronaSprite.scale.set(11.0, 11.0, 1);
+  coronaSprite.renderOrder = 7;
   root.add(coronaSprite);
 
-  // Local point light illuminates planets & Main Asteroid Belt pebbles cleanly
-  const solLight = new THREE.PointLight("#fff7e6", 3.2, 260, 0.55);
+  // Local point light illuminates planets & Main Asteroid Belt pebbles cleanly (scoped to the orrery)
+  const solLight = new THREE.PointLight("#fff7e6", 3.4, 140 * scale, 0.65);
   root.add(solLight);
 
   // === LAYER 4: GREEN BELT (KOPPARAPU HABITABLE ZONE FOR SOL 1.0 L_sun, 5778 K) ===
@@ -439,6 +606,7 @@ export function createSolMiniSystem(circularStarTex) {
     mapSolAU(hz.consOuterAu),
     mapSolAU(hz.optOuterAu)
   );
+  greenBeltGroup.renderOrder = 8;
   root.add(greenBeltGroup);
 
   // === LAYER 2: ALL 8 PLANETS + CRISP SILVER-GREY HAIRLINE ORBITS ===
@@ -449,13 +617,17 @@ export function createSolMiniSystem(circularStarTex) {
   ownedTextures.push(saturnRingTex);
 
   const planetEntries = [];
+  const planetOrbitMats = [];
+  const planetHaloMats = [];
   const labelEntries = [];
   const labelsGroup = new THREE.Group();
   labelsGroup.visible = false;
   root.add(labelsGroup);
 
   for (const p of SOL_MINI_PLANETS) {
-    const orbitLoop = buildCompressedOrbitLoop(p, "#94a3b8", 0.24, 160);
+    const orbitLoop = buildCompressedOrbitLoop(p, "#94a3b8", 0.26, 160);
+    orbitLoop.renderOrder = 8;
+    planetOrbitMats.push(orbitLoop.material);
     root.add(orbitLoop);
 
     const holder = new THREE.Group();
@@ -464,11 +636,12 @@ export function createSolMiniSystem(circularStarTex) {
       roughness: 0.72,
       metalness: 0.04,
       emissive: new THREE.Color(p.color),
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.28,
     });
     ownedMats.push(mat);
     const mesh = new THREE.Mesh(planetGeo, mat);
     mesh.scale.setScalar(p.radius);
+    mesh.renderOrder = 7;
     holder.add(mesh);
 
     // Understated pinpoint halo so small inner planets stay effortlessly legible from overview distance
@@ -476,19 +649,20 @@ export function createSolMiniSystem(circularStarTex) {
       map: circularStarTex,
       color: p.haloColor,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.5,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     ownedMats.push(haloMat);
+    planetHaloMats.push(haloMat);
     const halo = new THREE.Sprite(haloMat);
-    halo.scale.setScalar(p.radius * 3.6);
+    halo.scale.setScalar(p.radius * 3.5);
+    halo.renderOrder = 9;
     holder.add(halo);
 
     // Saturn translucent ring plane tilted at ~26.73 deg obliquity
     if (p.hasRings) {
       const ringGeo = new THREE.RingGeometry(p.radius * 1.38, p.radius * 2.55, 64);
-      // Map radial UVs cleanly from inner -> outer ring edge
       const posAttr = ringGeo.attributes.position;
       const uvAttr = ringGeo.attributes.uv;
       const rIn = p.radius * 1.38;
@@ -513,6 +687,7 @@ export function createSolMiniSystem(circularStarTex) {
       const ringMesh = new THREE.Mesh(ringGeo, ringMat);
       ringMesh.rotation.x = Math.PI * 0.5 - (p.obliquityDeg || 26.73) * DEG2RAD;
       ringMesh.rotation.z = 0.25;
+      ringMesh.renderOrder = 9;
       holder.add(ringMesh);
     }
 
@@ -540,24 +715,29 @@ export function createSolMiniSystem(circularStarTex) {
     labelEntries.push({
       sprite: label.sprite,
       mat: label.mat,
+      baseOpacity: 0.82,
       getPos: () => holder.position,
       yOffset: entry.yOffset,
-      scaleFactor: 0.032,
+      scaleFactor: 0.032 / scale,
     });
   }
 
   // === LAYER 3: REAL INCLINED MINOR-BODY / COMET ELLIPSES (AMBER & ICE-BLUE) ===
   const minorEntries = [];
+  const minorOrbitItems = [];
   const minorDotGeo = new THREE.SphereGeometry(0.28, 10, 8);
   ownedGeos.push(minorDotGeo);
 
   for (const mb of SOL_MINI_MINOR_BODIES) {
     const orbitLoop = buildCompressedOrbitLoop(mb, mb.color, mb.orbitOpacity, 180);
+    orbitLoop.renderOrder = 9;
+    minorOrbitItems.push({ mat: orbitLoop.material, baseOpacity: mb.orbitOpacity });
     root.add(orbitLoop);
 
     const dotMat = new THREE.MeshBasicMaterial({ color: mb.color });
     ownedMats.push(dotMat);
     const dotMesh = new THREE.Mesh(minorDotGeo, dotMat);
+    dotMesh.renderOrder = 9;
 
     const glowMat = new THREE.SpriteMaterial({
       map: circularStarTex,
@@ -570,6 +750,7 @@ export function createSolMiniSystem(circularStarTex) {
     ownedMats.push(glowMat);
     const glow = new THREE.Sprite(glowMat);
     glow.scale.set(1.9, 1.9, 1);
+    glow.renderOrder = 10;
     dotMesh.add(glow);
 
     root.add(dotMesh);
@@ -582,6 +763,7 @@ export function createSolMiniSystem(circularStarTex) {
     minorEntries.push({
       el: mb,
       mesh: dotMesh,
+      glowMat,
       angularSpeed,
       meanAnomaly: mb.phase0,
     });
@@ -715,73 +897,171 @@ export function createSolMiniSystem(circularStarTex) {
   ownedMats.push(kbMat);
   kuiperGroup.add(new THREE.Points(kbGeo, kbMat));
 
-  // === LAYER 6: HELIOSPHERE / HELIOPAUSE BOUNDARY SHELL (~120 AU) ===
-  const R_HELIO = mapSolAU(120.0); // ~101.8 scene units cleanly enclosing Kuiper Belt & Pluto
-  const helioGeo = new THREE.SphereGeometry(R_HELIO, 56, 40);
-  ownedGeos.push(helioGeo);
+  // === LAYER 6: ORGANIC MIST-LIKE INTERSTELLAR HELIOSPHERE CLOUD (ZERO CIRCULAR RIM) ===
+  const R_HELIO = mapSolAU(120.0); // ~104.6 unscaled (~29.3 scene units at scale 0.28)
+  const helioMistGroup = new THREE.Group();
+  root.add(helioMistGroup);
 
-  const helioMat = new THREE.ShaderMaterial({
+  // Layer 6A: 3 nested, noise-deformed asymmetric 3D FBM mist shells (fade OUT at silhouette -> zero bubble outline)
+  const mistShellConfigs = [
+    { radius: R_HELIO * 0.88, seed: 1.1, noiseScale: 0.024, opacity: 0.052, order: 10 },
+    { radius: R_HELIO * 1.02, seed: 4.3, noiseScale: 0.020, opacity: 0.062, order: 11 },
+    { radius: R_HELIO * 1.17, seed: 8.7, noiseScale: 0.016, opacity: 0.044, order: 12 },
+  ];
+  const mistShellMats = [];
+  for (const cfg of mistShellConfigs) {
+    const shellGeo = createAsymmetricMistShellGeo(cfg.radius, cfg.seed);
+    ownedGeos.push(shellGeo);
+
+    const shellMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uBaseOpacity: { value: cfg.opacity },
+        uOpacityGain: { value: 1.0 },
+        uNoiseScale: { value: cfg.noiseScale },
+        uSeed: { value: cfg.seed },
+        uOuterColor: { value: new THREE.Color("#243b5a") },
+        uMidColor: { value: new THREE.Color("#4a739c") },
+        uInnerColor: { value: new THREE.Color("#7ea6c9") },
+      },
+      vertexShader: MIST_VOLUME_VERT,
+      fragmentShader: MIST_VOLUME_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      blending: THREE.NormalBlending,
+    });
+    ownedMats.push(shellMat);
+    mistShellMats.push(shellMat);
+
+    const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+    shellMesh.renderOrder = cfg.order;
+    helioMistGroup.add(shellMesh);
+  }
+
+  // Layer 6B: 170 large overlapping wispy procedural gas puffs along the asymmetric heliosheath cavity
+  const wispTex = createInterstellarWispTexture();
+  ownedTextures.push(wispTex);
+
+  const puffRng = createRng(73915);
+  const PUFF_COUNT = 170;
+  const puffPos = new Float32Array(PUFF_COUNT * 3);
+  const puffCol = new Float32Array(PUFF_COUNT * 3);
+  const puffSize = new Float32Array(PUFF_COUNT);
+  const puffAlpha = new Float32Array(PUFF_COUNT);
+  const puffRot = new Float32Array(PUFF_COUNT);
+
+  const mistPaletteOuter = [new THREE.Color("#243b5a"), new THREE.Color("#36557a")];
+  const mistPaletteMid = [new THREE.Color("#4a739c"), new THREE.Color("#638cb5")];
+  const mistColorInner = new THREE.Color("#7ea6c9");
+  const tmpPuffCol = new THREE.Color();
+
+  for (let i = 0; i < PUFF_COUNT; i += 1) {
+    // Concentrate slightly denser along upwind bow arc (+X), sparser & elongated trailing downwind (-X)
+    const isUpwindBow = i < Math.floor(PUFF_COUNT * 0.56);
+    const u = puffRng() * 2 - 1;
+    let theta = puffRng() * TWO_PI;
+    if (isUpwindBow) {
+      // Bias azimuth smoothly toward +X upwind bow shock
+      theta = (puffRng() - 0.5) * Math.PI * 1.15;
+    }
+    const sinPhi = Math.sqrt(Math.max(0, 1 - u * u));
+    const dx = sinPhi * Math.cos(theta);
+    const dy = u;
+    const dz = sinPhi * Math.sin(theta);
+
+    // Asymmetric radial distance cleanly outside the Kuiper Belt (~0.84 - 1.32 R_HELIO)
+    const tailStretch = dx < 0 ? 1.0 + Math.pow(-dx, 1.3) * 0.34 : 1.0 - dx * 0.05;
+    const radialShell = R_HELIO * (0.84 + puffRng() * 0.30) * tailStretch;
+
+    puffPos[i * 3] = dx * radialShell;
+    puffPos[i * 3 + 1] = dy * radialShell * 0.82;
+    puffPos[i * 3 + 2] = dz * radialShell * (0.96 + (dx < 0 ? (-dx) * 0.1 : 0));
+
+    // Muted interstellar gas color gradient (outer slate -> mid steel-indigo -> faint inner ice-blue)
+    const tCol = puffRng();
+    if (dx > 0.25 && puffRng() > 0.55) {
+      tmpPuffCol.copy(mistPaletteMid[1]).lerp(mistColorInner, puffRng() * 0.6);
+    } else if (dx > -0.15) {
+      tmpPuffCol.copy(mistPaletteMid[0]).lerp(mistPaletteMid[1], tCol);
+    } else {
+      tmpPuffCol.copy(mistPaletteOuter[0]).lerp(mistPaletteOuter[1], tCol);
+    }
+    puffCol[i * 3] = tmpPuffCol.r;
+    puffCol[i * 3 + 1] = tmpPuffCol.g;
+    puffCol[i * 3 + 2] = tmpPuffCol.b;
+
+    // Large soft overlapping wisps (slightly larger & sparser on the trailing tail)
+    puffSize[i] = R_HELIO * (dx < 0 ? 0.42 + puffRng() * 0.34 : 0.30 + puffRng() * 0.26);
+    // Subtle restrained opacity so overlapping puffs create airy volumetric mist without white blowout
+    puffAlpha[i] = (dx > 0 ? 0.055 : 0.036) * (0.65 + puffRng() * 0.65);
+    puffRot[i] = puffRng() * TWO_PI;
+  }
+
+  const puffGeo = new THREE.BufferGeometry();
+  puffGeo.setAttribute("position", new THREE.BufferAttribute(puffPos, 3));
+  puffGeo.setAttribute("aColor", new THREE.BufferAttribute(puffCol, 3));
+  puffGeo.setAttribute("aSize", new THREE.BufferAttribute(puffSize, 1));
+  puffGeo.setAttribute("aAlpha", new THREE.BufferAttribute(puffAlpha, 1));
+  puffGeo.setAttribute("aRot", new THREE.BufferAttribute(puffRot, 1));
+  ownedGeos.push(puffGeo);
+
+  const puffMat = new THREE.ShaderMaterial({
     uniforms: {
-      uInnerColor: { value: new THREE.Color("#60a5fa") },
-      uRimColor: { value: new THREE.Color("#93c5fd") },
+      uMap: { value: wispTex },
+      uTime: { value: 0 },
+      uOpacityGain: { value: 1.0 },
+      uScale: { value: scale },
     },
     vertexShader: `
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      varying vec3 vLocalDir;
+      uniform float uTime;
+      uniform float uScale;
+      attribute vec3 aColor;
+      attribute float aSize;
+      attribute float aAlpha;
+      attribute float aRot;
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vRot;
       void main() {
-        vLocalDir = normalize(position);
+        vColor = aColor;
+        vRot = aRot + uTime * 0.025;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vNormal = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mv.xyz);
+        float dist = max(8.0, -mv.z);
+        // Gently soften any gas puffs drifting very close to the camera so inner planets stay crisp
+        float nearFade = smoothstep(10.0, 38.0, dist);
+        vAlpha = aAlpha * nearFade;
+        gl_PointSize = clamp((aSize * uScale) * (460.0 / dist), 10.0, 145.0);
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: `
-      uniform vec3 uInnerColor;
-      uniform vec3 uRimColor;
-      varying vec3 vNormal;
-      varying vec3 vViewDir;
-      varying vec3 vLocalDir;
+      uniform sampler2D uMap;
+      uniform float uOpacityGain;
+      varying vec3 vColor;
+      varying float vAlpha;
+      varying float vRot;
       void main() {
-        float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
-        float fresnel = pow(1.0 - ndotv, 2.65);
-        // Subtle nose brightening along interstellar wind bow-shock (+X)
-        float bowBoost = 0.88 + 0.24 * clamp(vLocalDir.x, -0.5, 1.0);
-        vec3 col = mix(uInnerColor, uRimColor, fresnel);
-        float alpha = (0.028 + fresnel * 0.27) * bowBoost;
-        gl_FragColor = vec4(col, alpha);
+        vec2 uv = gl_PointCoord - 0.5;
+        float c = cos(vRot);
+        float s = sin(vRot);
+        vec2 rUv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + 0.5;
+        if (rUv.x < 0.0 || rUv.x > 1.0 || rUv.y < 0.0 || rUv.y > 1.0) discard;
+        vec4 t = texture2D(uMap, rUv);
+        float a = t.a * vAlpha * uOpacityGain;
+        if (a < 0.002) discard;
+        gl_FragColor = vec4(vColor, a);
       }
     `,
     transparent: true,
     depthWrite: false,
-    side: THREE.FrontSide,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   });
-  ownedMats.push(helioMat);
+  ownedMats.push(puffMat);
 
-  const helioMesh = new THREE.Mesh(helioGeo, helioMat);
-  // Subtle solar-wind heliopause elongation along interstellar wind axis
-  helioMesh.scale.set(1.12, 0.94, 0.96);
-  helioMesh.renderOrder = 14;
-  root.add(helioMesh);
-
-  // Delicate outer heliopause equatorial hairline ring for crisp scale readability
-  const helioRingPts = [];
-  for (let i = 0; i < 144; i += 1) {
-    const a = (i / 144) * TWO_PI;
-    helioRingPts.push(new THREE.Vector3(Math.cos(a) * R_HELIO * 1.12, 0, Math.sin(a) * R_HELIO * 0.96));
-  }
-  const helioRingGeo = new THREE.BufferGeometry().setFromPoints(helioRingPts);
-  const helioRingMat = new THREE.LineBasicMaterial({
-    color: "#93c5fd",
-    transparent: true,
-    opacity: 0.14,
-    depthWrite: false,
-  });
-  ownedGeos.push(helioRingGeo);
-  ownedMats.push(helioRingMat);
-  root.add(new THREE.LineLoop(helioRingGeo, helioRingMat));
+  const puffPoints = new THREE.Points(puffGeo, puffMat);
+  puffPoints.renderOrder = 11;
+  helioMistGroup.add(puffPoints);
 
   // === SUBTLE ZONE LABELS (ASTEROID BELT, KUIPER BELT, HELIOSPHERE) ===
   const zoneSpecs = [
@@ -798,17 +1078,20 @@ export function createSolMiniSystem(circularStarTex) {
     labelEntries.push({
       sprite: lbl.sprite,
       mat: lbl.mat,
+      baseOpacity: 0.62,
       getPos: () => zs.pos,
       yOffset: 0,
-      scaleFactor: 0.036,
+      scaleFactor: 0.036 / scale,
     });
   }
 
-  const tmpWorldPos = new THREE.Vector3();
+  const tmpAnchorWorld = new THREE.Vector3();
+  const tmpLabelWorld = new THREE.Vector3();
+  let userLabelsEnabled = false;
 
   return {
     group: root,
-    outerRadius: R_HELIO * 1.12,
+    outerRadius: R_HELIO * 1.12 * scale, // Real scene-space Heliosphere radius (~32.8 units)
     setVisible(visible) {
       root.visible = Boolean(visible);
     },
@@ -816,7 +1099,8 @@ export function createSolMiniSystem(circularStarTex) {
       greenBeltGroup.visible = Boolean(visible);
     },
     setLabelsVisible(visible) {
-      labelsGroup.visible = Boolean(visible);
+      userLabelsEnabled = Boolean(visible);
+      if (!userLabelsEnabled) labelsGroup.visible = false;
     },
     update(dtSec, elapsedSec, throttleMultiplier, camera) {
       if (!root.visible) return;
@@ -824,36 +1108,82 @@ export function createSolMiniSystem(circularStarTex) {
       sol.mat.uniforms.uTime.value = elapsedSec;
       const speedMult = Math.max(0.25, Math.min(8, Number(throttleMultiplier) || 1));
 
-      // Update all 8 planets along true Keplerian ellipses mapped through mapSolAU
-      for (let i = 0; i < planetEntries.length; i += 1) {
-        const pe = planetEntries[i];
-        pe.meanAnomaly = (pe.meanAnomaly + pe.angularSpeed * speedMult * dtSec) % TWO_PI;
-        const E = solveKeplerEquation(pe.meanAnomaly, pe.el.e);
-        evalCompressedKeplerPoint(pe.el, E, pe.holder.position);
+      // Compute camera distance to live galactic anchor for smooth Milky Way <-> Close-Up LOD
+      let camDist = 120;
+      if (camera) {
+        root.getWorldPosition(tmpAnchorWorld);
+        camDist = camera.position.distanceTo(tmpAnchorWorld);
+      }
+      // closeBlend: 1.0 when zoomed in (<= 85), 0.0 in wide Milky Way view (>= 340)
+      const closeBlend = THREE.MathUtils.clamp(1 - (camDist - 85) / 255, 0, 1);
+      const farBlend = 1 - closeBlend;
+
+      // Update planets & orbits smoothly (when super far away > 2200, skip fine minor-body updates to save CPU)
+      if (camDist < 2400) {
+        for (let i = 0; i < planetEntries.length; i += 1) {
+          const pe = planetEntries[i];
+          pe.meanAnomaly = (pe.meanAnomaly + pe.angularSpeed * speedMult * dtSec) % TWO_PI;
+          const E = solveKeplerEquation(pe.meanAnomaly, pe.el.e);
+          evalCompressedKeplerPoint(pe.el, E, pe.holder.position);
+        }
+
+        for (let i = 0; i < minorEntries.length; i += 1) {
+          const me = minorEntries[i];
+          me.meanAnomaly = (me.meanAnomaly + me.angularSpeed * speedMult * dtSec) % TWO_PI;
+          const E = solveKeplerEquation(me.meanAnomaly, me.el.e);
+          evalCompressedKeplerPoint(me.el, E, me.mesh.position);
+          me.glowMat.opacity = 0.25 + 0.5 * closeBlend;
+        }
       }
 
-      // Update inclined minor bodies & comets via Halley Kepler solver (zero NaN at e = 0.967)
-      for (let i = 0; i < minorEntries.length; i += 1) {
-        const me = minorEntries[i];
-        me.meanAnomaly = (me.meanAnomaly + me.angularSpeed * speedMult * dtSec) % TWO_PI;
-        const E = solveKeplerEquation(me.meanAnomaly, me.el.e);
-        evalCompressedKeplerPoint(me.el, E, me.mesh.position);
-      }
-
-      // Gentle orbital rotation of Main Asteroid Belt & Kuiper Belt
+      // Gentle orbital rotation of Main Asteroid Belt, Kuiper Belt & ultra-slow mist drift
       mainBeltGroup.rotation.y += 0.028 * speedMult * dtSec;
       kuiperGroup.rotation.y += 0.006 * speedMult * dtSec;
+      helioMistGroup.rotation.y += 0.0045 * dtSec;
 
-      // Update compact labels when Labels toggle is ON
+      // Distance-aware LOD: airy organic mist from Milky Way view -> crisp clear inner detail up close
+      const orbitOp = 0.25 + 0.14 * farBlend;
+      for (let i = 0; i < planetOrbitMats.length; i += 1) {
+        planetOrbitMats[i].opacity = orbitOp;
+      }
+      const haloOp = 0.28 + 0.32 * closeBlend;
+      for (let i = 0; i < planetHaloMats.length; i += 1) {
+        planetHaloMats[i].opacity = haloOp;
+      }
+      for (let i = 0; i < minorOrbitItems.length; i += 1) {
+        minorOrbitItems[i].mat.opacity =
+          minorOrbitItems[i].baseOpacity * (0.28 + 0.72 * closeBlend);
+      }
+      mbDustMat.opacity = 0.58 + 0.16 * farBlend;
+      kbMat.opacity = 0.18 + 0.32 * closeBlend;
+
+      const shellOpacityGain = 0.85 + 0.35 * farBlend;
+      for (let i = 0; i < mistShellMats.length; i += 1) {
+        mistShellMats[i].uniforms.uTime.value = elapsedSec;
+        mistShellMats[i].uniforms.uOpacityGain.value = shellOpacityGain;
+      }
+      puffMat.uniforms.uTime.value = elapsedSec;
+      puffMat.uniforms.uOpacityGain.value = 0.82 + 0.38 * farBlend;
+      coronaMat.opacity = 0.30 + 0.14 * farBlend;
+
+      // Show compact inner planet & zone labels ONLY when Labels toggle is ON and zoomed close (< 210)
+      const labelFade = userLabelsEnabled
+        ? THREE.MathUtils.clamp(1 - (camDist - 125) / 85, 0, 1)
+        : 0;
+      labelsGroup.visible = labelFade > 0.02;
       if (labelsGroup.visible && camera) {
         for (let i = 0; i < labelEntries.length; i += 1) {
           const le = labelEntries[i];
           const localP = le.getPos();
           le.sprite.position.set(localP.x, localP.y + le.yOffset, localP.z);
-          tmpWorldPos.copy(le.sprite.position).add(root.position);
-          const camDist = camera.position.distanceTo(tmpWorldPos);
-          const sc = THREE.MathUtils.clamp(camDist * le.scaleFactor, 1.4, 14);
-          le.sprite.scale.set(sc * 4.4, sc * 0.82, 1);
+          tmpLabelWorld
+            .copy(le.sprite.position)
+            .multiplyScalar(scale)
+            .add(tmpAnchorWorld);
+          const lblDist = camera.position.distanceTo(tmpLabelWorld);
+          const sc = THREE.MathUtils.clamp(lblDist * le.scaleFactor, 4.2, 36);
+          le.sprite.scale.set(sc * 4.2, sc * 0.78, 1);
+          le.mat.opacity = le.baseOpacity * labelFade;
         }
       }
     },
