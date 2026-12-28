@@ -1102,6 +1102,7 @@ function createVolumetricCloudPoints(
       uMap: { value: puffTex },
       uMaxPx: { value: maxPx },
       uTint: { value: new THREE.Color(1, 1, 1) },
+      uOpacity: { value: 1.0 },
     },
     vertexShader: `
       uniform float uMaxPx;
@@ -1121,11 +1122,12 @@ function createVolumetricCloudPoints(
     fragmentShader: `
       uniform sampler2D uMap;
       uniform vec3 uTint;
+      uniform float uOpacity;
       varying vec3 vColor;
       varying float vAlpha;
       void main() {
         vec4 t = texture2D(uMap, gl_PointCoord);
-        float a = t.a * vAlpha;
+        float a = t.a * vAlpha * uOpacity;
         if (a < 0.008) discard;
         gl_FragColor = vec4(vColor * uTint, a);
       }

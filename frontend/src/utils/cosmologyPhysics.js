@@ -10,10 +10,15 @@
  * Model note: Late-time radiation density (Ωr ~ 9.2e-5) is neglected for Δt >= 0,
  * which shifts present universe age t0 by < 0.002 Gyr (~0.015%).
  *
- * Local Group M31 (Andromeda) Two-Outcome Model:
- *   Grounded in Sawala et al. (2025, Nature Astronomy) Hubble/Gaia + LMC/M33 study:
- *   roughly 50% probability of a merger within 10 Gyr (first close pass ~4.5 Gyr,
- *   coalescence ~7.6 Gyr median in merging runs) vs ~50% probability of a wide fly-by.
+ * Single-Source-of-Truth 3D Galaxy Trajectories (`getGalaxyStateAtEpoch`):
+ *   - Shared MW–M31 barycentric Local Group frame (anchored at MW(0) = [0,0,0])
+ *   - Bound Local Group members (MW, LMC, SMC, M31, M33) NEVER expand with a(t)
+ *   - LMC & binary companion SMC orbit MW on a high-inclination (~78 deg) polar
+ *     decaying spiral and softly accrete into the MW halo around ~2.0–2.5 Gyr
+ *   - M33 (Triangulum) orbits the moving M31 center in both Merger & Fly-by modes
+ *   - Unbound external galaxies (Centaurus A, Whirlpool, Sombrero, M87, TON 618)
+ *     expand strictly radially in physical units FIRST: r_phys(t) = a(t) * r0_phys,
+ *     then map through strictly monotonic log compression `mapGalaxyDistToScene`.
  */
 
 const TWO_PI = Math.PI * 2;
@@ -38,8 +43,16 @@ export const COSMO_PARAMS = Object.freeze({
   SPIRAL_PATTERN_KMS_KPC: 27.0, // Ωp (km/s/kpc) -> Tp = 227.55 Myr
   M31_D0_MLY: 2.54, // 2.54 Mly (~778 kpc)
   M31_VR0_KMS: -110.0, // -110 km/s radial approach today
-  LOCAL_GROUP_MASS_SOLAR: 2.5e12, // M_LG (~2.5e12 M☉)
+  MW_MASS_SOLAR: 1.15e12,
+  M31_MASS_SOLAR: 1.5e12,
+  LOCAL_GROUP_MASS_SOLAR: 2.65e12, // M_MW + M_M31
 });
+
+// Mass fractions for MW–M31 shared barycenter
+export const MW_BARY_FRAC =
+  COSMO_PARAMS.M31_MASS_SOLAR /
+  (COSMO_PARAMS.MW_MASS_SOLAR + COSMO_PARAMS.M31_MASS_SOLAR); // ~0.566
+export const M31_BARY_FRAC = 1 - MW_BARY_FRAC; // ~0.434
 
 export const H0_GYR =
   (COSMO_PARAMS.H0 * 1e9 * SI_CONSTANTS.JULIAN_YEAR_S) / SI_CONSTANTS.MPC_KM;
@@ -74,11 +87,11 @@ export const COSMIC_OUTCOMES = Object.freeze([
 
 export const COSMIC_TIME_PRESETS = Object.freeze([
   { id: "today", label: "Today", deltaYears: 0 },
-  { id: "1m", label: "+1M yrs", deltaYears: 1e6 },
-  { id: "100m", label: "+100M yrs", deltaYears: 1e8 },
-  { id: "1b", label: "+1B yrs", deltaYears: 1e9 },
-  { id: "4.5b", label: "+4.5B yrs", deltaYears: 4.5e9 },
-  { id: "10b", label: "+10B yrs", deltaYears: 10e9 },
+  { id: "1m", label: "+1M", deltaYears: 1e6 },
+  { id: "100m", label: "+100M", deltaYears: 1e8 },
+  { id: "1b", label: "+1B", deltaYears: 1e9 },
+  { id: "4.5b", label: "+4.5B", deltaYears: 4.5e9 },
+  { id: "10b", label: "+10B", deltaYears: 10e9 },
 ]);
 
 export const COSMIC_PLAYBACK_SPEEDS = Object.freeze([
@@ -87,6 +100,57 @@ export const COSMIC_PLAYBACK_SPEEDS = Object.freeze([
   { id: "100m", label: "100M/s", yearsPerSec: 100e6, caption: "1 sec = 100 million years" },
   { id: "250m", label: "250M/s", yearsPerSec: 250e6, caption: "1 sec = 250 million years" },
 ]);
+
+// === VECTOR HELPERS (ZERO DEPENDENCIES, PURE MATH) ===
+function vNorm(v) {
+  const m = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / m, v[1] / m, v[2] / m];
+}
+
+function vCross(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+function vDot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function vAdd(a, b) {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+}
+
+function vSub(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function vScale(v, s) {
+  return [v[0] * s, v[1] * s, v[2] * s];
+}
+
+function vLen(v) {
+  return Math.hypot(v[0], v[1], v[2]);
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-9, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Strictly monotonic C-infinity log compression from true physical distance (Mly) -> Three.js scene units.
+ * Derivative d/dr = 620 / (0.06 + r) > 0 for all r >= 0.
+ * Guarantees strict radial ordering:
+ *   MW (0) < LMC (814) < SMC (907) < M31 (2337) < M33 (2454) < Centaurus A (3288)
+ *     < Whirlpool (3875) < Sombrero (3877) < M87 (4212) < TON 618 (7479)
+ */
+export function mapGalaxyDistToScene(distMly) {
+  if (!Number.isFinite(distMly) || distMly <= 0) return 0;
+  return 620 * Math.log1p(distMly / 0.06);
+}
 
 export function computeClosedFormScaleFactor(deltaYears) {
   if (!Number.isFinite(deltaYears) || deltaYears === 0) return 1.0;
@@ -106,12 +170,9 @@ function normalizeAngleRad(rad) {
 
 /**
  * 2D Planar + Vertical Lift RK4 Two-Body + Dynamical Friction Integrator for M31 (Andromeda).
- * Produces genuinely curved, NaN-free trajectories for BOTH Sawala et al. (2025) outcomes:
- *  - 'merger': Starts at (2.54, 0) Mly with vr = -110 km/s, transverse vt = +34 km/s ->
- *      first close pass at ~4.5 Gyr (~0.33 Mly / ~100 kpc), swings past & decelerates under
- *      halo dynamical friction, curves back for second pass & coalesces into Milkomeda ~7.6 Gyr.
- *  - 'flyby': Larger transverse momentum (vt = +76 km/s, LMC/M33 perturbation) ->
- *      wider pericenter pass ~4.5 Gyr (~0.58 Mly) and arcs cleanly back outward through 10 Gyr!
+ * Grounded in Sawala et al. (2025, Nature Astronomy):
+ *  - 'merger' (~50%): first close pass ~4.5 Gyr (~0.36 Mly), halo friction turnaround, coalescence ~7.6 Gyr.
+ *  - 'flyby'  (~50%): wider pass ~4.5 Gyr (~0.56 Mly) and arcs cleanly back outward through 10 Gyr.
  */
 const M31_STEP_MYR = 5.0; // Strictly <= 10 Myr fixed sub-step
 const M31_MAX_MYR = 10000.0; // +10 Gyr
@@ -119,20 +180,18 @@ const M31_MAX_MYR = 10000.0; // +10 Gyr
 function buildM31Table(outcome) {
   const isMerger = outcome !== "flyby";
   const steps = Math.round(M31_MAX_MYR / M31_STEP_MYR);
-  const xArr = new Float64Array(steps + 1); // along initial MW->M31 axis (Mly)
-  const yArr = new Float64Array(steps + 1); // perpendicular orbital plane axis (Mly)
+  const xArr = new Float64Array(steps + 1);
+  const yArr = new Float64Array(steps + 1);
   const vxArr = new Float64Array(steps + 1);
   const vyArr = new Float64Array(steps + 1);
   const dArr = new Float64Array(steps + 1);
 
   const d0 = COSMO_PARAMS.M31_D0_MLY;
-  // Calibrated transverse velocity + halo softening so first pericenter occurs at ~4.5 Gyr
-  // and merger coalescence finishes right around ~7.6 Gyr in 'merger' mode!
   const vtKms = isMerger ? 58.0 : 86.0;
   const rSoft = isMerger ? 0.24 : 0.28;
-  const dragCoeff = isMerger ? 0.00046 : 0.00005; // Chandrasekhar halo dynamical friction in Myr^-1
-  const haloOverlapR = 1.05; // Mly (combined MW + M31 virial dark halos)
-  const muEff = MU_LG_MLY3_MYR2 * (isMerger ? 0.96 : 0.9);
+  const dragCoeff = isMerger ? 0.00046 : 0.00005;
+  const haloOverlapR = 1.05;
+  const muEff = MU_LG_MLY3_MYR2 * (isMerger ? 0.905 : 0.85);
 
   let x = d0;
   let y = 0;
@@ -187,21 +246,21 @@ function buildM31Table(outcome) {
     vx += (h / 6) * (a1x + 2 * a2x + 2 * a3x + a4x);
     vy += (h / 6) * (a1y + 2 * a2y + 2 * a3y + a4y);
 
-    // Prevent zero-singularity collapse in deep merger settlement (~7.6+ Gyr)
-    const rNow = Math.hypot(x, y);
+    // Smooth core relaxation into Milkomeda barycenter (~7.4 -> 10 Gyr) without zero-singularity kick
     if (isMerger && i * M31_STEP_MYR >= 7400) {
-      const relax = Math.exp(-h * 0.0018);
+      const relax = Math.exp(-h * 0.0022);
       x *= relax;
       y *= relax;
       vx *= relax;
       vy *= relax;
     }
 
+    const rNow = Math.hypot(x, y);
     xArr[i] = x;
     yArr[i] = y;
     vxArr[i] = vx;
     vyArr[i] = vy;
-    dArr[i] = Math.max(0.03, rNow);
+    dArr[i] = rNow;
   }
 
   return { steps, xArr, yArr, vxArr, vyArr, dArr };
@@ -212,15 +271,8 @@ const M31_TABLES = {
   flyby: buildM31Table("flyby"),
 };
 
-function smoothstep(edge0, edge1, x) {
-  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-9, edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
-
 /**
- * Evaluate Andromeda (M31) curved trajectory at deltaYears for 'merger' or 'flyby' outcome.
- * Returns both physical Mly distance/velocity AND normalized 3D local coordinates
- * (along, perp, yLift) relative to M31's present vector (1, 0, 0).
+ * Evaluate Andromeda (M31) relative two-body trajectory (MW -> M31) at deltaYears.
  */
 export function computeAndromedaTrajectory(deltaYears, outcome = "merger") {
   const mode = outcome === "flyby" ? "flyby" : "merger";
@@ -236,6 +288,7 @@ export function computeAndromedaTrajectory(deltaYears, outcome = "merger") {
     return {
       outcome: mode,
       distanceMly: d0,
+      rawSepMly: d0,
       closedMly: 0,
       distanceFraction: 1.0,
       radialVelocityKms: COSMO_PARAMS.M31_VR0_KMS,
@@ -264,27 +317,35 @@ export function computeAndromedaTrajectory(deltaYears, outcome = "merger") {
   const h01 = -2 * t3 + 3 * t2;
   const h11 = t3 - t2;
 
-  const x = h00 * table.xArr[i0] + h10 * h * table.vxArr[i0] + h01 * table.xArr[i0 + 1] + h11 * h * table.vxArr[i0 + 1];
-  const y = h00 * table.yArr[i0] + h10 * h * table.vyArr[i0] + h01 * table.yArr[i0 + 1] + h11 * h * table.vyArr[i0 + 1];
+  const x =
+    h00 * table.xArr[i0] +
+    h10 * h * table.vxArr[i0] +
+    h01 * table.xArr[i0 + 1] +
+    h11 * h * table.vxArr[i0 + 1];
+  const y =
+    h00 * table.yArr[i0] +
+    h10 * h * table.vyArr[i0] +
+    h01 * table.yArr[i0 + 1] +
+    h11 * h * table.vyArr[i0 + 1];
   const vx = table.vxArr[i0] + (table.vxArr[i0 + 1] - table.vxArr[i0]) * frac;
   const vy = table.vyArr[i0] + (table.vyArr[i0 + 1] - table.vyArr[i0]) * frac;
 
-  const distMly = Math.max(0.03, Math.hypot(x, y));
-  const radialVelMlyMyr = (x * vx + y * vy) / distMly;
+  const rawSepMly = Math.hypot(x, y);
+  const distMly = Math.max(0.01, rawSepMly);
+  const radialVelMlyMyr = rawSepMly > 1e-6 ? (x * vx + y * vy) / rawSepMly : 0;
   const radialVelocityKms = radialVelMlyMyr / KMS_TO_MLY_PER_MYR;
 
   const vMag = Math.max(1e-8, Math.hypot(vx, vy));
   const tangentAlong = vx / vMag;
   const tangentPerp = vy / vMag;
 
-  // Normalized coordinates relative to M31's present scene vector (1, 0, 0)
   const localAlong = x / d0;
   const localPerp = y / d0;
-  // Subtle out-of-plane 3D vertical warp during close pass so orbit feels richly 3D
-  const localLift = 0.08 * Math.sin(Math.min(Math.PI * 1.5, deltaGyr * 0.52)) * (1 - smoothstep(7.2, 9.2, deltaGyr) * (mode === "merger" ? 1 : 0));
-
-  // Smooth elliptical remnant morph blend (0 -> 1 across ~6.2 -> 8.2 Gyr in Merger mode)
   const mergerBlend = mode === "merger" ? smoothstep(6.2, 8.2, deltaGyr) : 0.0;
+  const localLift =
+    0.075 *
+    Math.sin(Math.min(Math.PI * 1.5, deltaGyr * 0.52)) *
+    (1 - mergerBlend);
 
   let phaseId;
   let phaseLabel;
@@ -305,24 +366,23 @@ export function computeAndromedaTrajectory(deltaYears, outcome = "merger") {
       phaseId = "remnant";
       phaseLabel = "Elliptical remnant";
     }
+  } else if (deltaGyr < 3.8) {
+    phaseId = "approach";
+    phaseLabel = "Closing in";
+  } else if (deltaGyr < 5.3) {
+    phaseId = "wide-pass";
+    phaseLabel = "Wide fly-by pass";
   } else {
-    if (deltaGyr < 3.8) {
-      phaseId = "approach";
-      phaseLabel = "Closing in";
-    } else if (deltaGyr < 5.3) {
-      phaseId = "wide-pass";
-      phaseLabel = "Wide fly-by pass";
-    } else {
-      phaseId = "receding-orbit";
-      phaseLabel = "Passing wide · Wide orbit";
-    }
+    phaseId = "receding-orbit";
+    phaseLabel = "Wide orbit";
   }
 
   return {
     outcome: mode,
     distanceMly: distMly,
+    rawSepMly,
     closedMly: Math.max(0, d0 - distMly),
-    distanceFraction: Math.max(0.02, distMly / d0),
+    distanceFraction: Math.max(0, rawSepMly / d0),
     radialVelocityKms,
     localAlong,
     localPerp,
@@ -336,19 +396,330 @@ export function computeAndromedaTrajectory(deltaYears, outcome = "merger") {
   };
 }
 
+// === SINGLE-SOURCE-OF-TRUTH GALAXY KINEMATICS & EXPANSION GEOMETRY ===
+
+// Orthonormal basis for MW <-> M31 orbital plane (aligned with catalog M31 direction [1550, 260, -1100])
+const M31_DIR0 = vNorm([1550, 260, -1100]);
+const M31_PERP = vNorm(vCross([0, 1, 0], M31_DIR0));
+const M31_LIFT = vNorm(vCross(M31_DIR0, M31_PERP));
+const M31_TODAY_SCENE_DIST = mapGalaxyDistToScene(COSMO_PARAMS.M31_D0_MLY);
+const M31_TODAY_PHYS_VEC = vScale(M31_DIR0, COSMO_PARAMS.M31_D0_MLY);
+const M31_TODAY_SCENE_VEC = vScale(M31_DIR0, M31_TODAY_SCENE_DIST);
+
+// Stationary MW–M31 barycenter in scene & physical coordinates (anchored so MW(0) = [0, 0, 0])
+export const LOCAL_GROUP_BARYCENTER_PHYS = Object.freeze(
+  vScale(M31_TODAY_PHYS_VEC, MW_BARY_FRAC)
+);
+export const LOCAL_GROUP_BARYCENTER_SCENE = Object.freeze(
+  vScale(M31_TODAY_SCENE_VEC, MW_BARY_FRAC)
+);
+
+// LMC near-polar (~78 deg inclination relative to MW disk) orbital basis
+const LMC_DIST0_MLY = 0.163;
+const SMC_DIST0_MLY = 0.199;
+const LMC_DIR0 = vNorm([-560, -210, 440]);
+const SMC_DIR0 = vNorm([-450, -305, 595]);
+// Construct orbital tangent strongly inclined over the MW poles (near-polar ~78 deg, avoiding MW disk & Sol)
+const MW_DISK_POLE = vNorm([0.089, 0.974, 0.208]); // Matches MW tilt (0.21, 0, -0.09)
+const LMC_POLAR_U = LMC_DIR0;
+const LMC_POLAR_V = vNorm(
+  vAdd(
+    vScale(vSub(MW_DISK_POLE, vScale(LMC_POLAR_U, vDot(MW_DISK_POLE, LMC_POLAR_U))), 0.96),
+    vScale(vNorm(vCross(MW_DISK_POLE, LMC_POLAR_U)), 0.28)
+  )
+);
+
+// SMC binary companion offset relative to LMC at Today (t = 0)
+const LMC_TODAY_SCENE_VEC = vScale(LMC_DIR0, mapGalaxyDistToScene(LMC_DIST0_MLY));
+const SMC_TODAY_SCENE_VEC = vScale(SMC_DIR0, mapGalaxyDistToScene(SMC_DIST0_MLY));
+const SMC_BIN0_SCENE = vSub(SMC_TODAY_SCENE_VEC, LMC_TODAY_SCENE_VEC);
+const SMC_BIN_SCENE_R0 = vLen(SMC_BIN0_SCENE);
+const SMC_BIN_U = vNorm(SMC_BIN0_SCENE);
+const SMC_BIN_V = vNorm(vCross(LMC_POLAR_U, SMC_BIN_U));
+
+const LMC_TODAY_PHYS_VEC = vScale(LMC_DIR0, LMC_DIST0_MLY);
+const SMC_TODAY_PHYS_VEC = vScale(SMC_DIR0, SMC_DIST0_MLY);
+const SMC_BIN_PHYS_R0 = vLen(vSub(SMC_TODAY_PHYS_VEC, LMC_TODAY_PHYS_VEC));
+
+// Triangulum (M33) gently inclined (~24 deg) wide companion orbit attached to moving M31 center
+const M33_REL0_DIR = vNorm([370, -120, 340]);
+const M33_ORBIT_SCENE_R = 450; // Cleanly outside M31's 340 disk radius & strictly M31 < M33 < Centaurus A
+const M33_ORBIT_PHYS_R = 0.72; // ~220 kpc physical M31–M33 separation
+const M33_PLANE_NORMAL = vNorm([-0.14, 0.91, 0.39]); // ~24 deg inclination
+const M33_ORBIT_U = M33_REL0_DIR;
+const M33_ORBIT_V = vNorm(vCross(M33_PLANE_NORMAL, M33_ORBIT_U));
+
+// Unbound external galaxies expanding strictly radially with Hubble flow r_phys(t) = a(t) * r0_phys
+export const EXTERNAL_GALAXY_SPECS = Object.freeze({
+  "centaurus-a": Object.freeze({
+    id: "centaurus-a",
+    name: "Centaurus A",
+    dist0Mly: 12.0,
+    dir: Object.freeze(vNorm([-1750, -340, 1280])),
+  }),
+  "whirlpool-galaxy": Object.freeze({
+    id: "whirlpool-galaxy",
+    name: "Whirlpool Galaxy (M51)",
+    dist0Mly: 31.0,
+    dir: Object.freeze(vNorm([1280, 620, 1780])),
+  }),
+  "sombrero-galaxy": Object.freeze({
+    id: "sombrero-galaxy",
+    name: "Sombrero Galaxy (M104)",
+    dist0Mly: 31.1,
+    dir: Object.freeze(vNorm([-1450, -220, -1820])),
+  }),
+  "m87-star": Object.freeze({
+    id: "m87-star",
+    name: "M87 (Virgo)",
+    dist0Mly: 53.5,
+    dir: Object.freeze(vNorm([-2650, 480, -450])),
+  }),
+  "ton-618": Object.freeze({
+    id: "ton-618",
+    name: "TON 618",
+    dist0Mly: 10400.0,
+    dir: Object.freeze(vNorm([2850, -520, -2250])),
+  }),
+});
+
+export const BOUND_LOCAL_GROUP_IDS = Object.freeze([
+  "milky-way",
+  "lmc",
+  "smc",
+  "andromeda",
+  "triangulum",
+]);
+
+export const EXTERNAL_GALAXY_IDS = Object.freeze(Object.keys(EXTERNAL_GALAXY_SPECS));
+
+export const ALL_TRACKED_GALAXY_IDS = Object.freeze([
+  ...BOUND_LOCAL_GROUP_IDS,
+  ...EXTERNAL_GALAXY_IDS,
+]);
+
+function evalMwM31BarycentricPair(deltaYears, outcome) {
+  const m31 = computeAndromedaTrajectory(deltaYears, outcome);
+  const d0 = COSMO_PARAMS.M31_D0_MLY;
+  // Physical separation vector MW -> M31 (Mly)
+  const relPhys = [
+    (m31.localAlong * M31_DIR0[0] +
+      m31.localPerp * M31_PERP[0] +
+      m31.localLift * M31_LIFT[0]) *
+      d0,
+    (m31.localAlong * M31_DIR0[1] +
+      m31.localPerp * M31_PERP[1] +
+      m31.localLift * M31_LIFT[1]) *
+      d0,
+    (m31.localAlong * M31_DIR0[2] +
+      m31.localPerp * M31_PERP[2] +
+      m31.localLift * M31_LIFT[2]) *
+      d0,
+  ];
+  const rPhys = vLen(relPhys);
+  const rScene =
+    mapGalaxyDistToScene(rPhys) *
+    (1 - smoothstep(0.76, 0.99, m31.mergerBlend) * 0.96);
+  const relScene = rPhys > 1e-8 ? vScale(relPhys, rScene / rPhys) : [0, 0, 0];
+
+  const mwPosPhys = vSub(LOCAL_GROUP_BARYCENTER_PHYS, vScale(relPhys, MW_BARY_FRAC));
+  const m31PosPhys = vAdd(LOCAL_GROUP_BARYCENTER_PHYS, vScale(relPhys, M31_BARY_FRAC));
+
+  const mwPosScene = vSub(LOCAL_GROUP_BARYCENTER_SCENE, vScale(relScene, MW_BARY_FRAC));
+  const m31PosScene = vAdd(LOCAL_GROUP_BARYCENTER_SCENE, vScale(relScene, M31_BARY_FRAC));
+
+  return {
+    m31,
+    mwPosPhys,
+    m31PosPhys,
+    mwPosScene,
+    m31PosScene,
+  };
+}
+
 /**
- * Sample normalized M31 approach/merger/fly-by curve from 0 -> 10 Gyr for 3D dashed trajectory arc.
+ * SINGLE SOURCE OF TRUTH for ALL galaxy 3D positions & trajectory curves.
+ * Both the live animation loop AND the trajectory curve builder call this exact function,
+ * guaranteeing every galaxy sits strictly on its drawn path across 0 -> 10 Gyr!
+ *
+ * Returns: { posPhys, posScene, visiblePhase, active, mergedFraction, opacity, isBound }
  */
-export function sampleM31TrajectoryCurve(outcome = "merger", samples = 96) {
+export function getGalaxyStateAtEpoch(galaxyId, deltaYears = 0, outcome = "merger") {
+  const safeYears = Number.isFinite(deltaYears)
+    ? Math.max(0, Math.min(MAX_COSMIC_DELTA_YEARS, deltaYears))
+    : 0;
+  const deltaGyr = safeYears / 1e9;
+  const mode = outcome === "flyby" ? "flyby" : "merger";
+
+  // 1. Unbound External Galaxies: physical radial Hubble flow FIRST -> monotonic log compression
+  const extSpec = EXTERNAL_GALAXY_SPECS[galaxyId];
+  if (extSpec) {
+    const a = computeClosedFormScaleFactor(safeYears);
+    const rPhys = a * extSpec.dist0Mly;
+    const rScene = mapGalaxyDistToScene(rPhys);
+    return {
+      posPhys: vScale(extSpec.dir, rPhys),
+      posScene: vScale(extSpec.dir, rScene),
+      visiblePhase: deltaGyr < 1e-4 ? "Today" : "Hubble flow expansion",
+      active: true,
+      mergedFraction: 0,
+      opacity: 1,
+      isBound: false,
+      distPhysMly: rPhys,
+      distScene: rScene,
+    };
+  }
+
+  // 2. Shared MW–M31 Barycentric Local Group Frame (NEVER scales by a(t))
+  const pair = evalMwM31BarycentricPair(safeYears, mode);
+
+  if (galaxyId === "milky-way") {
+    return {
+      posPhys: pair.mwPosPhys,
+      posScene: pair.mwPosScene,
+      visiblePhase: pair.m31.isMerged ? "Milkomeda remnant" : "Bound Local Group",
+      active: true,
+      mergedFraction: pair.m31.mergerBlend,
+      opacity: 1,
+      isBound: true,
+    };
+  }
+
+  if (galaxyId === "andromeda") {
+    return {
+      posPhys: pair.m31PosPhys,
+      posScene: pair.m31PosScene,
+      visiblePhase: pair.m31.phaseLabel,
+      active: true,
+      mergedFraction: pair.m31.mergerBlend,
+      opacity: 1,
+      isBound: true,
+    };
+  }
+
+  // 3. LMC: Near-polar (~78 deg) decaying spiral relative to moving MW center -> accretes ~2.0-2.5 Gyr
+  if (galaxyId === "lmc" || galaxyId === "smc") {
+    const accreteGyr = 2.4;
+    const uDecay = Math.min(1, deltaGyr / accreteGyr);
+    // Smooth Chandrasekhar dynamical friction radius decay (stays cleanly outside MW core & Solar System early)
+    const decayCurve = Math.pow(Math.max(0.04, 1 - 0.86 * uDecay * uDecay), 0.88);
+    const rLmcPhys = LMC_DIST0_MLY * decayCurve;
+    const rLmcScene = mapGalaxyDistToScene(rLmcPhys);
+    // Increasing angular speed as orbital radius shrinks (~1.35 polar sweeps before accretion)
+    const thetaLmc = TWO_PI * (0.44 * Math.min(deltaGyr, accreteGyr) + 0.085 * Math.pow(Math.min(deltaGyr, accreteGyr), 2));
+    const cosT = Math.cos(thetaLmc);
+    const sinT = Math.sin(thetaLmc);
+    const lmcDirNow = [
+      LMC_POLAR_U[0] * cosT + LMC_POLAR_V[0] * sinT,
+      LMC_POLAR_U[1] * cosT + LMC_POLAR_V[1] * sinT,
+      LMC_POLAR_U[2] * cosT + LMC_POLAR_V[2] * sinT,
+    ];
+    const lmcPosPhys = vAdd(pair.mwPosPhys, vScale(lmcDirNow, rLmcPhys));
+    const lmcPosScene = vAdd(pair.mwPosScene, vScale(lmcDirNow, rLmcScene));
+
+    if (galaxyId === "lmc") {
+      const mergedFraction = smoothstep(1.9, 2.55, deltaGyr);
+      const opacity = 1 - smoothstep(1.95, 2.6, deltaGyr);
+      return {
+        posPhys: lmcPosPhys,
+        posScene: lmcPosScene,
+        visiblePhase:
+          deltaGyr < 1.9
+            ? "Polar decaying orbit"
+            : deltaGyr < 2.55
+              ? "Accreting into MW halo"
+              : "Accreted into Milky Way",
+        active: deltaGyr < 2.6,
+        mergedFraction,
+        opacity,
+        isBound: true,
+      };
+    }
+
+    // SMC: Gravitationally bound binary companion orbiting LMC as both sink into MW halo
+    const smcTheta = 3.6 * Math.min(deltaGyr, accreteGyr);
+    const binScale = Math.max(0.28, 1 - 0.58 * uDecay);
+    const cosB = Math.cos(smcTheta);
+    const sinB = Math.sin(smcTheta);
+    const binDir = [
+      SMC_BIN_U[0] * cosB + SMC_BIN_V[0] * sinB,
+      SMC_BIN_U[1] * cosB + SMC_BIN_V[1] * sinB,
+      SMC_BIN_U[2] * cosB + SMC_BIN_V[2] * sinB,
+    ];
+    const smcPosPhys = vAdd(lmcPosPhys, vScale(binDir, SMC_BIN_PHYS_R0 * binScale));
+    const smcPosScene = vAdd(lmcPosScene, vScale(binDir, SMC_BIN_SCENE_R0 * binScale));
+    const mergedFraction = smoothstep(1.85, 2.5, deltaGyr);
+    const opacity = 1 - smoothstep(1.88, 2.52, deltaGyr);
+    return {
+      posPhys: smcPosPhys,
+      posScene: smcPosScene,
+      visiblePhase:
+        deltaGyr < 1.85
+          ? "LMC binary companion"
+          : deltaGyr < 2.5
+            ? "Accreting into MW halo"
+            : "Accreted into Milky Way",
+      active: deltaGyr < 2.52,
+      mergedFraction,
+      opacity,
+      isBound: true,
+    };
+  }
+
+  // 4. Triangulum (M33): Wide gently inclined companion orbit attached to moving M31 center
+  if (galaxyId === "triangulum") {
+    const thetaM33 = 1.08 * deltaGyr; // ~5.8 Gyr outer halo orbital period around M31
+    const cosM = Math.cos(thetaM33);
+    const sinM = Math.sin(thetaM33);
+    const relDir = [
+      M33_ORBIT_U[0] * cosM + M33_ORBIT_V[0] * sinM,
+      M33_ORBIT_U[1] * cosM + M33_ORBIT_V[1] * sinM,
+      M33_ORBIT_U[2] * cosM + M33_ORBIT_V[2] * sinM,
+    ];
+    return {
+      posPhys: vAdd(pair.m31PosPhys, vScale(relDir, M33_ORBIT_PHYS_R)),
+      posScene: vAdd(pair.m31PosScene, vScale(relDir, M33_ORBIT_SCENE_R)),
+      visiblePhase:
+        mode === "merger" && pair.m31.isMerged
+          ? "Orbiting Milkomeda"
+          : "M31 companion orbit",
+      active: true,
+      mergedFraction: 0,
+      opacity: 1,
+      isBound: true,
+    };
+  }
+
+  // Fallback
+  return {
+    posPhys: [0, 0, 0],
+    posScene: [0, 0, 0],
+    visiblePhase: "Unknown",
+    active: true,
+    mergedFraction: 0,
+    opacity: 1,
+    isBound: true,
+  };
+}
+
+/**
+ * Sample 3D scene path vertices using the EXACT `getGalaxyStateAtEpoch` evaluator.
+ */
+export function sampleGalaxyPathScene(
+  galaxyId,
+  outcome = "merger",
+  { minYears = 0, maxYears = MAX_COSMIC_DELTA_YEARS, samples = 96 } = {}
+) {
   const pts = [];
+  const span = Math.max(0, maxYears - minYears);
   for (let i = 0; i <= samples; i += 1) {
-    const tYears = (i / samples) * MAX_COSMIC_DELTA_YEARS;
-    const st = computeAndromedaTrajectory(tYears, outcome);
+    const deltaYears = minYears + (i / samples) * span;
+    const st = getGalaxyStateAtEpoch(galaxyId, deltaYears, outcome);
     pts.push({
-      tGyr: tYears / 1e9,
-      along: st.localAlong,
-      perp: st.localPerp,
-      lift: st.localLift,
+      deltaYears,
+      posScene: st.posScene,
+      opacity: st.opacity,
+      active: st.active,
     });
   }
   return pts;
@@ -390,13 +761,6 @@ export function computeCosmicState(deltaYears = 0, outcome = "merger") {
   const m31 = computeAndromedaTrajectory(safeDeltaYears, mode);
   const isMergerRegime = deltaGyr > 3.5;
 
-  const modelRegimeLabel =
-    deltaGyr <= 3.5
-      ? "Isolated Disk + Local Group Approach"
-      : mode === "merger"
-        ? "Illustrative Merger Remnant Preview (~7.6 Gyr median in merging runs)"
-        : "Wide Fly-by Scenario (~50% odds · Sawala et al. 2025)";
-
   return {
     deltaYears: safeDeltaYears,
     deltaMyr,
@@ -421,38 +785,12 @@ export function computeCosmicState(deltaYears = 0, outcome = "merger") {
     m31ClosedMly: m31.closedMly,
     m31DistanceFraction: m31.distanceFraction,
     m31RadialVelocityKms: m31.radialVelocityKms,
-    m31LocalAlong: m31.localAlong,
-    m31LocalPerp: m31.localPerp,
-    m31LocalLift: m31.localLift,
-    m31TangentAlong: m31.tangentAlong,
-    m31TangentPerp: m31.tangentPerp,
     m31MergerBlend: m31.mergerBlend,
     m31PhaseId: m31.phaseId,
     m31PhaseLabel: m31.phaseLabel,
     m31IsMerged: m31.isMerged,
-    m31IsCapped: false,
     isMergerRegime,
-    modelRegimeLabel,
   };
-}
-
-export function formatPlainTimeOffset(deltaYears) {
-  if (!Number.isFinite(deltaYears) || Math.abs(deltaYears) < 1e3) {
-    return "Today";
-  }
-  const absY = Math.abs(deltaYears);
-  const sign = deltaYears > 0 ? "+" : "−";
-  if (absY >= 1e9) {
-    const b = absY / 1e9;
-    const str = b >= 10 ? b.toFixed(1) : b.toFixed(2);
-    return `${sign}${str} billion yrs from today`;
-  }
-  if (absY >= 1e6) {
-    const m = absY / 1e6;
-    const str = m >= 100 ? Math.round(m).toString() : m >= 10 ? m.toFixed(1) : m.toFixed(2);
-    return `${sign}${str} million yrs from today`;
-  }
-  return `${sign}${Math.round(absY / 1e3)} thousand yrs from today`;
 }
 
 export function formatCompactEpochPill(deltaYears) {
@@ -470,69 +808,26 @@ export function formatCompactEpochPill(deltaYears) {
   return `${sign}${Math.round(absY / 1e3)}k yrs`;
 }
 
-export function formatM31ClosedDistance(closedMly) {
-  if (!Number.isFinite(closedMly) || closedMly <= 0) return "0 ly";
-  if (closedMly < 0.01) {
-    return `${Math.round(closedMly * 1e6).toLocaleString()} ly`;
-  }
-  if (closedMly < 0.1) {
-    return `${Math.round(closedMly * 1e3).toLocaleString()}k ly`;
-  }
-  return `${closedMly.toFixed(2)}M ly`;
-}
-
-/**
- * Dynamic plain-English narrative across 0 -> 10B yrs for both Merger and Fly-by outcomes.
- */
-export function buildCosmicNarrative(state) {
-  if (!state || Math.abs(state.deltaYears) < 1e3) {
-    return `You're viewing today — ${T0_GYR.toFixed(1)} billion years after the Big Bang. Press Play to watch Andromeda's approach and distant galaxies spreading apart.`;
-  }
-  const absMyr = Math.abs(state.deltaMyr);
-  const pctStr =
-    state.expansionPercent < 1
-      ? state.expansionPercent.toFixed(3)
-      : state.expansionPercent.toFixed(1);
-  const closedStr = formatM31ClosedDistance(state.m31ClosedMly);
-  const cmbStr = `${state.cmbTempK.toFixed(2)} K`;
-
-  if (absMyr < 50) {
-    return `Cosmic expansion is barely measurable yet (+${pctStr}%). The Sun has moved ${state.solAngleDeg.toFixed(1)}° around the Milky Way and Andromeda is ${closedStr} closer.`;
-  }
-  if (state.deltaGyr < 3.8) {
-    return `Distant galaxies are +${pctStr}% farther apart (CMB cooled to ${cmbStr}). Gravity holds the Milky Way intact (${state.solOrbits.toFixed(2)} solar laps) while pulling Andromeda ${closedStr} closer.`;
-  }
-
-  if (state.outcome === "flyby") {
-    if (state.m31PhaseId === "wide-pass") {
-      return `Wide fly-by pass: Andromeda skirts past the Milky Way at ~${state.m31DistanceMly.toFixed(2)}M ly while distant space stretches +${pctStr}% (CMB ${cmbStr}).`;
-    }
-    return `Passing wide (~50% odds): Andromeda arcs back outward to ${state.m31DistanceMly.toFixed(2)}M ly on a wide Local Group orbit, while distant galaxies spread +${pctStr}% apart (CMB ${cmbStr}).`;
-  }
-
-  // Merger outcome phases across 3.8 -> 10 Gyr
-  if (state.m31PhaseId === "first-pass") {
-    return `First close pass (~4.5B yrs): Andromeda sweeps past the Milky Way at ${state.m31DistanceMly.toFixed(2)}M ly as distant space stretches +${pctStr}% (CMB ${cmbStr}).`;
-  }
-  if (state.m31PhaseId === "swing-back") {
-    return `Swinging back for second pass: dark-halo friction slows Andromeda (${state.m31DistanceMly.toFixed(2)}M ly) and curves it back inward while distant galaxies spread +${pctStr}% (CMB ${cmbStr}).`;
-  }
-  if (state.m31PhaseId === "merging") {
-    return `Merging (~7.6B yrs median): both spiral disks blend into a puffier elliptical galaxy ("Milkomeda") while distant space stretches +${pctStr}% (CMB ${cmbStr}).`;
-  }
-  return `Illustrative elliptical remnant preview: Milkomeda settles as one warm spheroidal galaxy while distant galaxies accelerate +${pctStr}% farther apart (CMB cooled to ${cmbStr}).`;
-}
-
 export function sliderToDeltaYears(u) {
   const clamped = Math.max(0, Math.min(1, Number(u) || 0));
   if (clamped <= 0.001) return 0;
   return Math.min(MAX_COSMIC_DELTA_YEARS, MAX_COSMIC_DELTA_YEARS * Math.pow(clamped, 2.2));
 }
 
-export function deltaYearsToSlider(deltaYears) {
+export function epochToSlider(deltaYears) {
   if (!Number.isFinite(deltaYears) || deltaYears <= 0) return 0;
   const frac = Math.max(0, Math.min(1, deltaYears / MAX_COSMIC_DELTA_YEARS));
   return Math.pow(frac, 1 / 2.2);
 }
+
+export const deltaYearsToSlider = epochToSlider;
+
+// Mathematically exact tick positions computed from the EXACT same `epochToSlider` function as the thumb
+export const COSMIC_SLIDER_TICKS = Object.freeze([
+  { id: "today", label: "Today", deltaYears: 0, pct: epochToSlider(0) * 100 },
+  { id: "1b", label: "1B", deltaYears: 1e9, pct: epochToSlider(1e9) * 100 },
+  { id: "4.5b", label: "4.5B", deltaYears: 4.5e9, pct: epochToSlider(4.5e9) * 100 },
+  { id: "10b", label: "10B yrs", deltaYears: 10e9, pct: epochToSlider(10e9) * 100 },
+]);
 
 export const formatCosmicEpoch = formatCompactEpochPill;

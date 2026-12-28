@@ -10,8 +10,12 @@ import {
 } from "./outerSpaceCatalog.js";
 import { computeSchwarzschildDilation } from "../../physics/physicsConstants.js";
 import {
+  ALL_TRACKED_GALAXY_IDS,
+  EXTERNAL_GALAXY_IDS,
+  LOCAL_GROUP_BARYCENTER_SCENE,
   computeCosmicState,
-  sampleM31TrajectoryCurve,
+  getGalaxyStateAtEpoch,
+  sampleGalaxyPathScene,
 } from "../../utils/cosmologyPhysics.js";
 import {
   createBlackHoleObject,
@@ -311,6 +315,8 @@ export function createOuterSpaceEngine(container, callbacks) {
   }
 
   let mountedDynamicHostId = null;
+  let dynamicSysRoot = null;
+  let dynamicHostBasePos = null;
   const dynamicSystemGroup = new THREE.Group();
   layerGroups.stars.add(dynamicSystemGroup);
   // Permanently mounted 6-layer mini Solar System (attached as child of the Milky Way `solar-system` anchor node)
@@ -322,13 +328,20 @@ export function createOuterSpaceEngine(container, callbacks) {
   const dynamicExoplanetMaterials = [];
   const dynamicOrbitingBodies = [];
 
+  const TRACKED_GALAXY_SET = new Set(ALL_TRACKED_GALAXY_IDS);
+  const initialPosForObj = (obj) =>
+    TRACKED_GALAXY_SET.has(obj.id)
+      ? getGalaxyStateAtEpoch(obj.id, 0, "merger").posScene
+      : obj.scenePos;
+
   // First pass: construct top-level & host objects (Milky Way, galaxies, black holes, nebulae, stars)
   for (const obj of OUTER_SPACE_OBJECTS) {
     if (obj.orbitRadius) continue;
+    const initPos = initialPosForObj(obj);
 
     if (obj.kind === "milky-way") {
       const mw = createVolumetricGalaxyObject(obj, circularStarTex, puffTex);
-      mw.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      mw.group.position.set(initPos[0], initPos[1], initPos[2]);
       mw.group.rotation.order = "XZY";
       mw.group.rotation.set(0.21, 0, -0.09);
       layerGroups.galaxies.add(mw.group);
@@ -337,13 +350,13 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: mw.group,
         hitSphere: null,
-        basePos: new THREE.Vector3(...obj.scenePos),
-        worldPos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...initPos),
+        worldPos: new THREE.Vector3(...initPos),
         layerKey: "galaxies",
       });
     } else if (obj.kind === "galaxy" || obj.kind === "galaxy-plane") {
       const gal = createVolumetricGalaxyObject(obj, circularStarTex, puffTex);
-      gal.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      gal.group.position.set(initPos[0], initPos[1], initPos[2]);
       layerGroups.galaxies.add(gal.group);
       if (gal.jetMaterial) {
         animatedJetMaterials.push(gal.jetMaterial);
@@ -352,13 +365,13 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: gal.group,
         hitSphere: gal.hitSphere,
-        basePos: new THREE.Vector3(...obj.scenePos),
-        worldPos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...initPos),
+        worldPos: new THREE.Vector3(...initPos),
         layerKey: "galaxies",
       });
     } else if (obj.kind === "black-hole") {
       const bh = createBlackHoleObject(obj, milkyWaySkyTex);
-      bh.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      bh.group.position.set(initPos[0], initPos[1], initPos[2]);
       // Give M87 (Virgo giant elliptical host) & TON 618 subtle host-galaxy halos so they read unmistakably in wide Overview
       if (obj.id === "m87-star" || obj.id === "ton-618") {
         const hostHaloTex = createSoftGlowTexture(
@@ -382,46 +395,46 @@ export function createOuterSpaceEngine(container, callbacks) {
       layerGroups.blackHoles.add(bh.group);
       bh.group.updateMatrixWorld(true);
       bh.obj = obj;
-      bh.worldPos = new THREE.Vector3(...obj.scenePos);
+      bh.worldPos = new THREE.Vector3(...initPos);
       animatedBlackHoles.push(bh);
       objectRegistry.set(obj.id, {
         obj,
         group: bh.group,
         hitSphere: bh.hitSphere,
-        basePos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...initPos),
         worldPos: bh.worldPos,
         layerKey: "blackHoles",
       });
     } else if (obj.kind === "pulsar") {
       const p = createPulsarObject(obj);
-      p.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      p.group.position.set(initPos[0], initPos[1], initPos[2]);
       layerGroups.blackHoles.add(p.group);
       animatedPulsars.push(p);
       objectRegistry.set(obj.id, {
         obj,
         group: p.group,
         hitSphere: p.hitSphere,
-        basePos: new THREE.Vector3(...obj.scenePos),
-        worldPos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...initPos),
+        worldPos: new THREE.Vector3(...initPos),
         layerKey: "blackHoles",
       });
     } else if (obj.kind === "nebula") {
       const neb = createVolumetricNebulaObject(obj, circularStarTex, puffTex);
-      neb.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      neb.group.position.set(initPos[0], initPos[1], initPos[2]);
       layerGroups.nebulae.add(neb.group);
       objectRegistry.set(obj.id, {
         obj,
         group: neb.group,
         hitSphere: neb.hitSphere,
-        basePos: new THREE.Vector3(...obj.scenePos),
-        worldPos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...initPos),
+        worldPos: new THREE.Vector3(...initPos),
         layerKey: "nebulae",
       });
     } else if (obj.id === "solar-system") {
       // Mount the layered mini Solar System permanently as a child of the live Milky Way `solar-system` anchor node
       // (zero oversized white billboard glare covering the orbits; strictly bound to its galactic orbit around Sgr A*)
       const solAnchorGroup = new THREE.Group();
-      solAnchorGroup.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      solAnchorGroup.position.set(initPos[0], initPos[1], initPos[2]);
       solAnchorGroup.add(solMiniSystem.group);
 
       const solHitSphere = new THREE.Mesh(
@@ -442,13 +455,13 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: solAnchorGroup,
         hitSphere: solHitSphere,
-        basePos: new THREE.Vector3(...obj.scenePos),
-        worldPos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...initPos),
+        worldPos: new THREE.Vector3(...initPos),
         layerKey: "stars",
       });
     } else if (obj.kind === "star") {
       const st = createSpectralStarObject(obj);
-      st.group.position.set(obj.scenePos[0], obj.scenePos[1], obj.scenePos[2]);
+      st.group.position.set(initPos[0], initPos[1], initPos[2]);
       // Add local PointLight for exoplanet host stars so orbiting worlds have real day/night crescent lighting!
       const hasOrbitingChildren = OUTER_SPACE_OBJECTS.some(
         (c) => c.parentId === obj.id && c.orbitRadius
@@ -464,8 +477,8 @@ export function createOuterSpaceEngine(container, callbacks) {
         obj,
         group: st.group,
         hitSphere: st.hitSphere,
-        basePos: new THREE.Vector3(...obj.scenePos),
-        worldPos: new THREE.Vector3(...obj.scenePos),
+        basePos: new THREE.Vector3(...initPos),
+        worldPos: new THREE.Vector3(...initPos),
         layerKey: "stars",
       });
     }
@@ -521,22 +534,55 @@ export function createOuterSpaceEngine(container, callbacks) {
   }
 
   // === 2B. COSMIC EXPANSION & GALACTIC KINEMATICS PARTITIONING ===
-  // Strictly separate gravitationally bound systems (NO Hubble expansion) from unbound deep-field objects (r(t) = a(t) * r0).
-  const UNBOUND_DEEP_FIELD_IDS = new Set([
-    "centaurus-a",
-    "whirlpool-galaxy",
-    "sombrero-galaxy",
-    "m87-star",
-    "ton-618",
-  ]);
+  // Single source of truth (`getGalaxyStateAtEpoch`):
+  //   - MW, LMC, SMC, M31, M33 live in the shared MW–M31 barycentric Local Group frame (NEVER scale with a(t))
+  //   - External galaxies (Centaurus A, Whirlpool, Sombrero, M87, TON 618) expand strictly radially in physical units first!
+  const UNBOUND_DEEP_FIELD_IDS = new Set(EXTERNAL_GALAXY_IDS);
   const galacticBoundEntries = [];
-  const localGroupSatelliteEntries = [];
   const unboundDeepFieldEntries = [];
   const unboundTintMaterials = [];
   const milkyWayTintMaterials = [];
   const andromedaTintMaterials = [];
-  let andromedaEntry = null;
-  let triangulumEntry = null;
+  const milkyWayEntry = objectRegistry.get("milky-way") || null;
+  const sgrAEntry = objectRegistry.get("sagittarius-a") || null;
+  const solEntry = objectRegistry.get("solar-system") || null;
+  const lmcEntry = objectRegistry.get("lmc") || null;
+  const smcEntry = objectRegistry.get("smc") || null;
+  const andromedaEntry = objectRegistry.get("andromeda") || null;
+  const triangulumEntry = objectRegistry.get("triangulum") || null;
+
+  function collectOpacityTargets(group) {
+    const targets = [];
+    if (!group) return targets;
+    group.traverse((node) => {
+      const mat = node.material;
+      if (!mat) return;
+      if (mat.uniforms?.uOpacity) {
+        targets.push({ type: "uniform", uniform: mat.uniforms.uOpacity, base: mat.uniforms.uOpacity.value });
+      } else if (typeof mat.opacity === "number" && mat.colorWrite !== false) {
+        targets.push({ type: "prop", mat, base: mat.opacity });
+      }
+    });
+    return targets;
+  }
+
+  function applyGroupOpacity(entry, targets, opacityFactor) {
+    if (!entry) return;
+    const clamped = Math.max(0, Math.min(1, opacityFactor));
+    entry.group.visible = clamped > 0.015;
+    entry.cosmicOpacity = clamped;
+    for (let i = 0; i < targets.length; i += 1) {
+      const t = targets[i];
+      if (t.type === "uniform") {
+        t.uniform.value = t.base * clamped;
+      } else {
+        t.mat.opacity = t.base * clamped;
+      }
+    }
+  }
+
+  const lmcOpacityTargets = collectOpacityTargets(lmcEntry?.group);
+  const smcOpacityTargets = collectOpacityTargets(smcEntry?.group);
 
   if (milkyWayGroup) {
     milkyWayGroup.traverse((node) => {
@@ -545,24 +591,28 @@ export function createOuterSpaceEngine(container, callbacks) {
       }
     });
   }
+  if (andromedaEntry) {
+    andromedaEntry.group.traverse((node) => {
+      if (node.material?.uniforms?.uTint) {
+        andromedaTintMaterials.push(node.material.uniforms.uTint.value);
+      }
+    });
+  }
 
   for (const entry of objectRegistry.values()) {
     if (!entry.basePos || entry.obj.orbitRadius) continue;
     const id = entry.obj.id;
-    if (id === "milky-way" || id === "sagittarius-a") continue;
-
-    if (id === "andromeda") {
-      andromedaEntry = entry;
-      entry.group.traverse((node) => {
-        if (node.material?.uniforms?.uTint) {
-          andromedaTintMaterials.push(node.material.uniforms.uTint.value);
-        }
-      });
-    } else if (id === "triangulum") {
-      triangulumEntry = entry;
-    } else if (id === "lmc" || id === "smc") {
-      localGroupSatelliteEntries.push(entry);
-    } else if (UNBOUND_DEEP_FIELD_IDS.has(id)) {
+    if (
+      id === "milky-way" ||
+      id === "sagittarius-a" ||
+      id === "andromeda" ||
+      id === "triangulum" ||
+      id === "lmc" ||
+      id === "smc"
+    ) {
+      continue;
+    }
+    if (UNBOUND_DEEP_FIELD_IDS.has(id)) {
       unboundDeepFieldEntries.push(entry);
       entry.group.traverse((node) => {
         if (node.material?.uniforms?.uTint) {
@@ -573,19 +623,6 @@ export function createOuterSpaceEngine(container, callbacks) {
       galacticBoundEntries.push({ entry });
     }
   }
-
-  // Orthonormal basis for Andromeda's curved 3D trajectory relative to Milky Way (0,0,0)
-  const m31BaseVec = andromedaEntry
-    ? andromedaEntry.basePos.clone()
-    : new THREE.Vector3(1550, 260, -1100);
-  const m31BaseDist = Math.max(1, m31BaseVec.length());
-  const m31AlongAxis = m31BaseVec.clone().normalize();
-  const m31UpRef = new THREE.Vector3(0, 1, 0);
-  const m31PerpAxis = new THREE.Vector3().crossVectors(m31UpRef, m31AlongAxis).normalize();
-  const m31LiftAxis = new THREE.Vector3().crossVectors(m31AlongAxis, m31PerpAxis).normalize();
-  const m33RelOffset = triangulumEntry
-    ? triangulumEntry.basePos.clone().sub(m31BaseVec)
-    : new THREE.Vector3(370, -120, 340);
 
   // Warm Pop-II spheroidal remnant bulge that crossfades in during Milkomeda coalescence (~6.4 -> 8.2 Gyr)
   const milkomedaBulgeTex = createSoftGlowTexture([1.0, 0.94, 0.80], [0.95, 0.68, 0.36]);
@@ -602,92 +639,150 @@ export function createOuterSpaceEngine(container, callbacks) {
   milkomedaBulgeSprite.visible = false;
   layerGroups.galaxies.add(milkomedaBulgeSprite);
 
-  // === COSMIC TIME MACHINE 3D VISUALS: M31 DASHED APPROACH PATH + ARROWHEAD + BOUND/EXPANDING RINGS ===
+  // === COSMIC TIME MACHINE 3D PATHS (SAMPLED STRICTLY FROM `getGalaxyStateAtEpoch`) ===
   const cosmicVisualsGroup = new THREE.Group();
   cosmicVisualsGroup.visible = false;
   scene.add(cosmicVisualsGroup);
 
-  let m31PathLine = null;
   const m31PathMat = new THREE.LineDashedMaterial({
     color: "#34d399",
     transparent: true,
+    opacity: 0.62,
+    dashSize: 64,
+    gapSize: 36,
+    depthWrite: false,
+  });
+  const mwPathMat = new THREE.LineBasicMaterial({
+    color: "#fbbf24",
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  const m33PathMat = new THREE.LineBasicMaterial({
+    color: "#2dd4bf",
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  const lmcPathMat = new THREE.LineBasicMaterial({
+    color: "#f59e0b",
+    transparent: true,
+    opacity: 0.30,
+    depthWrite: false,
+  });
+  const smcPathMat = new THREE.LineBasicMaterial({
+    color: "#94a3b8",
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+  });
+  const externalTrailMat = new THREE.LineBasicMaterial({
+    color: "#a78bfa",
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+  });
+  const externalAnchorMat = new THREE.SpriteMaterial({
+    map: circularStarTex,
+    color: "#c4b5fd",
+    transparent: true,
     opacity: 0.72,
-    dashSize: 58,
-    gapSize: 34,
     depthWrite: false,
   });
 
-  function evalM31WorldFromLocal(along, perp, lift, outVec) {
-    outVec
-      .copy(m31AlongAxis)
-      .multiplyScalar(along * m31BaseDist)
-      .addScaledVector(m31PerpAxis, perp * m31BaseDist)
-      .addScaledVector(m31LiftAxis, lift * m31BaseDist);
-    return outVec;
-  }
+  let m31PathLine = null;
+  let mwPathLine = null;
+  let m33PathLine = null;
+  let lmcPathLine = null;
+  let smcPathLine = null;
 
-  function rebuildM31Path(outcome) {
-    if (m31PathLine) {
-      cosmicVisualsGroup.remove(m31PathLine);
-      m31PathLine.geometry.dispose();
-      m31PathLine = null;
-    }
-    const samples = sampleM31TrajectoryCurve(outcome, 96);
-    const pts = samples.map((s) =>
-      evalM31WorldFromLocal(s.along, s.perp, s.lift, new THREE.Vector3())
+  function buildPathLineFromSampler(galaxyId, outcome, mat, opts, dashed = false) {
+    const samples = sampleGalaxyPathScene(galaxyId, outcome, opts);
+    const pts = samples.map(
+      (s) => new THREE.Vector3(s.posScene[0], s.posScene[1], s.posScene[2])
     );
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    m31PathLine = new THREE.Line(geo, m31PathMat);
-    m31PathLine.computeLineDistances();
-    m31PathLine.renderOrder = 6;
-    cosmicVisualsGroup.add(m31PathLine);
+    const line = new THREE.Line(geo, mat);
+    if (dashed) line.computeLineDistances();
+    line.renderOrder = 6;
+    return line;
   }
-  rebuildM31Path("merger");
+
+  function disposeLineRef(line) {
+    if (!line) return;
+    cosmicVisualsGroup.remove(line);
+    line.geometry.dispose();
+  }
+
+  function rebuildLocalGroupPaths(outcome) {
+    disposeLineRef(m31PathLine);
+    disposeLineRef(mwPathLine);
+    disposeLineRef(m33PathLine);
+    disposeLineRef(lmcPathLine);
+    disposeLineRef(smcPathLine);
+
+    m31PathLine = buildPathLineFromSampler("andromeda", outcome, m31PathMat, { samples: 96 }, true);
+    mwPathLine = buildPathLineFromSampler("milky-way", outcome, mwPathMat, { samples: 64 }, false);
+    m33PathLine = buildPathLineFromSampler("triangulum", outcome, m33PathMat, { samples: 96 }, false);
+    lmcPathLine = buildPathLineFromSampler(
+      "lmc",
+      outcome,
+      lmcPathMat,
+      { minYears: 0, maxYears: 2.4e9, samples: 72 },
+      false
+    );
+    smcPathLine = buildPathLineFromSampler(
+      "smc",
+      outcome,
+      smcPathMat,
+      { minYears: 0, maxYears: 2.4e9, samples: 72 },
+      false
+    );
+
+    cosmicVisualsGroup.add(m31PathLine, mwPathLine, m33PathLine, lmcPathLine, smcPathLine);
+  }
+  rebuildLocalGroupPaths("merger");
+
+  // Unbound External Galaxies: tiny `Today` anchor dot + faint straight radial expansion trail (ZERO circular arcs!)
+  const externalRadialTrails = [];
+  for (let i = 0; i < unboundDeepFieldEntries.length; i += 1) {
+    const entry = unboundDeepFieldEntries[i];
+    const p0 = getGalaxyStateAtEpoch(entry.obj.id, 0, "merger").posScene;
+    const anchorDot = new THREE.Sprite(externalAnchorMat);
+    anchorDot.position.set(p0[0], p0[1], p0[2]);
+    anchorDot.scale.set(78, 78, 1);
+    anchorDot.renderOrder = 7;
+    cosmicVisualsGroup.add(anchorDot);
+
+    const trailPosArr = new Float32Array([p0[0], p0[1], p0[2], p0[0], p0[1], p0[2]]);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPosArr, 3));
+    const trailLine = new THREE.Line(trailGeo, externalTrailMat);
+    trailLine.frustumCulled = false;
+    trailLine.renderOrder = 5;
+    cosmicVisualsGroup.add(trailLine);
+
+    externalRadialTrails.push({
+      id: entry.obj.id,
+      entry,
+      anchorDot,
+      trailGeo,
+      trailLine,
+      trailPosArr,
+    });
+  }
 
   // Directional arrowhead gliding ahead of M31 along its live velocity vector
-  const m31ArrowGeo = new THREE.ConeGeometry(42, 128, 14);
+  const m31ArrowGeo = new THREE.ConeGeometry(40, 122, 14);
   const m31ArrowMat = new THREE.MeshBasicMaterial({
     color: "#6ee7b7",
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.88,
     depthWrite: false,
   });
   const m31ArrowMesh = new THREE.Mesh(m31ArrowGeo, m31ArrowMat);
   m31ArrowMesh.renderOrder = 10;
   cosmicVisualsGroup.add(m31ArrowMesh);
-
-  // Compact floating velocity badge along M31 approach vector
-  const m31VelTag = createNameTagSprite("M31 → ~110 km/s radial", "#6ee7b7");
-  m31VelTag.sprite.renderOrder = 33;
-  cosmicVisualsGroup.add(m31VelTag.sprite);
-
-  // Subtle dashed reference rings distinguishing Bound Local Group (fixed a=1) vs Expanding Deep Field (scales by a(t))
-  function buildDashedRing(radius, colorHex, opacity, dash = 90, gap = 65) {
-    const pts = [];
-    for (let i = 0; i <= 144; i += 1) {
-      const a = (i / 144) * Math.PI * 2;
-      pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius));
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineDashedMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity,
-      dashSize: dash,
-      gapSize: gap,
-      depthWrite: false,
-    });
-    const line = new THREE.Line(geo, mat);
-    line.computeLineDistances();
-    line.renderOrder = 4;
-    return line;
-  }
-
-  const boundLocalGroupRing = buildDashedRing(2260, "#34d399", 0.24, 80, 60);
-  cosmicVisualsGroup.add(boundLocalGroupRing);
-
-  const expandingDeepFieldRing = buildDashedRing(2750, "#a78bfa", 0.28, 110, 70);
-  cosmicVisualsGroup.add(expandingDeepFieldRing);
 
   // Milky Way galactic pole axis matching milkyWayGroup tilt (0.21, 0, -0.09)
   const galacticSpinAxis = new THREE.Vector3(0, 1, 0)
@@ -701,6 +796,7 @@ export function createOuterSpaceEngine(container, callbacks) {
   const tmpMwTintColor = new THREE.Color(1, 1, 1);
   const tmpM31Tangent = new THREE.Vector3();
   const tmpM31Up = new THREE.Vector3(0, 1, 0);
+  const mwPosSceneVec = new THREE.Vector3(0, 0, 0);
 
   let currentCosmicDeltaYears = 0;
   let currentCosmicOutcome = "merger";
@@ -720,7 +816,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     if (next === currentCosmicOutcome) return;
     currentCosmicOutcome = next;
     cosmicStateCache = computeCosmicState(currentCosmicDeltaYears, currentCosmicOutcome);
-    rebuildM31Path(currentCosmicOutcome);
+    rebuildLocalGroupPaths(currentCosmicOutcome);
   }
 
   function setCosmicVisualsActive(active) {
@@ -942,6 +1038,8 @@ export function createOuterSpaceEngine(container, callbacks) {
     dynamicOrbitingBodies.length = 0;
     dynamicHzRing = null;
     dynamicHzOuterRadius = 0;
+    dynamicSysRoot = null;
+    dynamicHostBasePos = null;
     mountedDynamicHostId = null;
   }
 
@@ -960,6 +1058,8 @@ export function createOuterSpaceEngine(container, callbacks) {
     const sysRoot = new THREE.Group();
     sysRoot.position.copy(hostWorldPos);
     dynamicSystemGroup.add(sysRoot);
+    dynamicSysRoot = sysRoot;
+    dynamicHostBasePos = hostWorldPos.clone();
 
     const isFlagshipHost = objectRegistry.has(hostId);
 
@@ -1369,10 +1469,14 @@ export function createOuterSpaceEngine(container, callbacks) {
 
     const startCamPos = camera.position.clone();
     const startLookAt = controls.target.clone();
-    // Curated Local Group & Extragalactic vantage framing Milky Way, Andromeda + approach arc, M33, LMC/SMC, Centaurus A & M87
-    const barycenter = new THREE.Vector3(240, 20, -140);
+    // Curated Local Group & Extragalactic vantage centered on the stationary MW–M31 barycenter
+    const barycenter = new THREE.Vector3(
+      LOCAL_GROUP_BARYCENTER_SCENE[0] * 0.65,
+      LOCAL_GROUP_BARYCENTER_SCENE[1] * 0.65,
+      LOCAL_GROUP_BARYCENTER_SCENE[2] * 0.65
+    );
     const midPoint = startCamPos.clone().lerp(barycenter, 0.45);
-    midPoint.y += 260;
+    midPoint.y += 320;
 
     flight = {
       originName: "Outer Space",
@@ -1383,9 +1487,9 @@ export function createOuterSpaceEngine(container, callbacks) {
       midPoint,
       startLookAt,
       arriveYaw: 0.56,
-      arrivePitch: 0.46,
-      arriveDist: 4250,
-      targetRightShift: 120,
+      arrivePitch: 0.48,
+      arriveDist: 5350,
+      targetRightShift: 150,
       totalLy: 0,
       baseDurationSec: 1.05,
       progress: 0,
@@ -1421,9 +1525,9 @@ export function createOuterSpaceEngine(container, callbacks) {
 
     const startCamPos = camera.position.clone();
     const startLookAt = controls.target.clone();
-    const midPoint = startCamPos.clone().lerp(new THREE.Vector3(0, 0, 0), 0.45);
-    const arriveDist = wasExtragalactic ? 3650 : 1320;
-    midPoint.y += wasExtragalactic ? 260 : 130;
+    const midPoint = startCamPos.clone().lerp(mwPosSceneVec, 0.45);
+    const arriveDist = wasExtragalactic ? 5200 : 1320;
+    midPoint.y += wasExtragalactic ? 300 : 130;
 
     flight = {
       originName: "Outer Space",
@@ -1521,7 +1625,7 @@ export function createOuterSpaceEngine(container, callbacks) {
 
     for (const entry of objectRegistry.values()) {
       if (entry.obj.kind === "milky-way") continue;
-      if (!layerGroups[entry.layerKey]?.visible) continue;
+      if (!layerGroups[entry.layerKey]?.visible || entry.group?.visible === false) continue;
       projVec.copy(entry.worldPos).project(camera);
       if (projVec.z < -1 || projVec.z > 1) continue;
       const sx = (projVec.x * 0.5 + 0.5) * rect.width;
@@ -1552,7 +1656,7 @@ export function createOuterSpaceEngine(container, callbacks) {
     const pickMeshes = [];
     for (const entry of objectRegistry.values()) {
       if (!entry.hitSphere) continue;
-      if (!layerGroups[entry.layerKey]?.visible) continue;
+      if (!layerGroups[entry.layerKey]?.visible || entry.group?.visible === false) continue;
       pickMeshes.push(entry.hitSphere);
     }
     const hits = raycaster.intersectObjects(pickMeshes, false);
@@ -1565,9 +1669,12 @@ export function createOuterSpaceEngine(container, callbacks) {
       let bestNasaId = null;
       let bestDist = 14;
       const systems = nasaCatalog.rawSystems;
+      const starMatrix = nasaStarfieldPoints ? nasaStarfieldPoints.matrixWorld : null;
       for (let i = 0; i < systems.length; i += 1) {
         const sys = systems[i];
-        projVec.set(sys.p[0], sys.p[1], sys.p[2]).project(camera);
+        projVec.set(sys.p[0], sys.p[1], sys.p[2]);
+        if (starMatrix) projVec.applyMatrix4(starMatrix);
+        projVec.project(camera);
         if (projVec.z < -1 || projVec.z > 1) continue;
         const sx = (projVec.x * 0.5 + 0.5) * rect.width;
         const sy = (-projVec.y * 0.5 + 0.5) * rect.height;
@@ -1716,9 +1823,22 @@ export function createOuterSpaceEngine(container, callbacks) {
       animatedJetMaterials[i].uniforms.uTime.value = elapsedSec;
     }
 
-    // 3. Apply density-wave spiral rotation, bound solar/star orbit, curved M31 Merger/Fly-by, elliptical morph & LCDM expansion
+    // 3. Single-source-of-truth 3D positions for MW–M31 barycentric Local Group + radial Hubble external galaxies
     const mergerBlend = cosmicStateCache.m31MergerBlend || 0;
+    const mwState = getGalaxyStateAtEpoch(
+      "milky-way",
+      currentCosmicDeltaYears,
+      currentCosmicOutcome
+    );
+    mwPosSceneVec.set(
+      mwState.posScene[0],
+      mwState.posScene[1],
+      mwState.posScene[2]
+    );
+
     if (milkyWayGroup) {
+      milkyWayGroup.position.copy(mwPosSceneVec);
+      if (milkyWayEntry) milkyWayEntry.worldPos.copy(mwPosSceneVec);
       milkyWayGroup.rotation.y = patternAngleRad;
       // In Merger mode (~6.2 -> 8.2 Gyr), puff spiral disk smoothly into a warm spheroidal/elliptical Milkomeda remnant!
       milkyWayGroup.scale.set(
@@ -1733,37 +1853,76 @@ export function createOuterSpaceEngine(container, callbacks) {
         milkyWayTintMaterials[i].copy(tmpMwTintColor);
       }
     }
-    milkomedaBulgeSprite.visible = mergerBlend > 0.04;
-    if (milkomedaBulgeSprite.visible) {
-      milkomedaBulgeMat.opacity = mergerBlend * 0.54;
-      const bScale = 900 + mergerBlend * 380;
-      milkomedaBulgeSprite.scale.set(bScale, bScale * 0.82, 1);
+    if (sgrAEntry) {
+      sgrAEntry.worldPos.copy(mwPosSceneVec);
+      sgrAEntry.group.position.copy(mwPosSceneVec);
     }
 
-    // Bound Milky Way stars & Solar System mini-orrery rotate as a pure state function of deltaYears — NEVER expanded by a(t)
+    // Bound Milky Way stars & embedded mini Solar System ride strictly with MW (a = 1, NEVER stretched!)
     for (let i = 0; i < galacticBoundEntries.length; i += 1) {
       const { entry } = galacticBoundEntries[i];
-      entry.worldPos.copy(entry.basePos).applyAxisAngle(galacticSpinAxis, solAngleRad);
+      entry.worldPos
+        .copy(entry.basePos)
+        .applyAxisAngle(galacticSpinAxis, solAngleRad)
+        .add(mwPosSceneVec);
       entry.group.position.copy(entry.worldPos);
     }
     if (nasaStarfieldPoints) {
+      nasaStarfieldPoints.position.copy(mwPosSceneVec);
       nasaStarfieldPoints.setRotationFromAxisAngle(galacticSpinAxis, solAngleRad);
     }
-    // LMC & SMC dwarf satellites orbit the Milky Way inside the bound Local Group
-    for (let i = 0; i < localGroupSatelliteEntries.length; i += 1) {
-      const sat = localGroupSatelliteEntries[i];
-      const satAngle = solAngleRad * 0.14 + elapsedSec * 0.0005;
-      sat.worldPos.copy(sat.basePos).applyAxisAngle(galacticSpinAxis, satAngle);
-      sat.group.position.copy(sat.worldPos);
+    if (dynamicSysRoot && dynamicHostBasePos) {
+      dynamicSysRoot.position
+        .copy(dynamicHostBasePos)
+        .applyAxisAngle(galacticSpinAxis, solAngleRad)
+        .add(mwPosSceneVec);
+      if (mountedDynamicHostId) {
+        const hostReg = objectRegistry.get(mountedDynamicHostId);
+        if (hostReg) hostReg.worldPos.copy(dynamicSysRoot.position);
+      }
     }
 
-    // Andromeda (M31): curved Sawala et al. (2025) Merger or Fly-by trajectory (NEVER dead-parked!)
+    // LMC & SMC: near-polar decaying binary orbit attached to moving MW center -> fade smoothly into MW halo ~2.0-2.5 Gyr
+    if (lmcEntry) {
+      const lmcState = getGalaxyStateAtEpoch(
+        "lmc",
+        currentCosmicDeltaYears,
+        currentCosmicOutcome
+      );
+      lmcEntry.worldPos.set(
+        lmcState.posScene[0],
+        lmcState.posScene[1],
+        lmcState.posScene[2]
+      );
+      lmcEntry.group.position.copy(lmcEntry.worldPos);
+      applyGroupOpacity(lmcEntry, lmcOpacityTargets, lmcState.opacity);
+    }
+    if (smcEntry) {
+      const smcState = getGalaxyStateAtEpoch(
+        "smc",
+        currentCosmicDeltaYears,
+        currentCosmicOutcome
+      );
+      smcEntry.worldPos.set(
+        smcState.posScene[0],
+        smcState.posScene[1],
+        smcState.posScene[2]
+      );
+      smcEntry.group.position.copy(smcEntry.worldPos);
+      applyGroupOpacity(smcEntry, smcOpacityTargets, smcState.opacity);
+    }
+
+    // Andromeda (M31): exact single-source-of-truth barycentric Merger or Fly-by trajectory
     if (andromedaEntry) {
-      evalM31WorldFromLocal(
-        cosmicStateCache.m31LocalAlong,
-        cosmicStateCache.m31LocalPerp,
-        cosmicStateCache.m31LocalLift,
-        andromedaEntry.worldPos
+      const m31State = getGalaxyStateAtEpoch(
+        "andromeda",
+        currentCosmicDeltaYears,
+        currentCosmicOutcome
+      );
+      andromedaEntry.worldPos.set(
+        m31State.posScene[0],
+        m31State.posScene[1],
+        m31State.posScene[2]
       );
       andromedaEntry.group.position.copy(andromedaEntry.worldPos);
       andromedaEntry.group.scale.set(
@@ -1781,66 +1940,87 @@ export function createOuterSpaceEngine(container, callbacks) {
           andromedaEntry.obj.tiltRad[1] + patternAngleRad * 0.55;
       }
 
-      // Triangulum (M33) accompanies Andromeda inside the bound Local Group
-      if (triangulumEntry) {
-        const m33OrbitAng = cosmicStateCache.deltaGyr * 0.45 + elapsedSec * 0.0004;
-        triangulumEntry.worldPos
-          .copy(m33RelOffset)
-          .applyAxisAngle(galacticSpinAxis, m33OrbitAng)
-          .add(andromedaEntry.worldPos);
-        triangulumEntry.group.position.copy(triangulumEntry.worldPos);
+      milkomedaBulgeSprite.visible = mergerBlend > 0.04;
+      if (milkomedaBulgeSprite.visible) {
+        milkomedaBulgeSprite.position
+          .copy(mwPosSceneVec)
+          .lerp(andromedaEntry.worldPos, 0.5);
+        milkomedaBulgeMat.opacity = mergerBlend * 0.54;
+        const bScale = 900 + mergerBlend * 380;
+        milkomedaBulgeSprite.scale.set(bScale, bScale * 0.82, 1);
       }
     }
 
-    // Update M31 dashed approach trajectory arc, moving directional arrowhead & Bound-vs-Expanding reference rings
-    const camOriginDist = camera.position.length();
-    const showCosmicGuides =
-      cosmicVisualsForced || currentCosmicDeltaYears > 0 || camOriginDist > 1850;
-    cosmicVisualsGroup.visible = showCosmicGuides;
-    if (showCosmicGuides) {
-      expandingDeepFieldRing.scale.setScalar(scaleFactor);
-      if (andromedaEntry) {
-        tmpM31Tangent
-          .copy(m31AlongAxis)
-          .multiplyScalar(cosmicStateCache.m31TangentAlong)
-          .addScaledVector(m31PerpAxis, cosmicStateCache.m31TangentPerp)
-          .normalize();
-        const hideArrow = cosmicStateCache.m31MergerBlend > 0.75;
-        m31ArrowMesh.visible = !hideArrow;
-        if (!hideArrow) {
-          m31ArrowMesh.position
-            .copy(andromedaEntry.worldPos)
-            .addScaledVector(tmpM31Tangent, 310);
-          m31ArrowMesh.quaternion.setFromUnitVectors(tmpM31Up, tmpM31Tangent);
-        }
-        // Position subtle velocity label halfway along initial approach arc
-        m31VelTag.sprite.visible = currentCosmicDeltaYears < 3.8e9;
-        if (m31VelTag.sprite.visible) {
-          m31VelTag.sprite.position
-            .copy(andromedaEntry.worldPos)
-            .multiplyScalar(0.54);
-          m31VelTag.sprite.position.y += 145;
-          const vDist = camera.position.distanceTo(m31VelTag.sprite.position);
-          const vSc = THREE.MathUtils.clamp(vDist * 0.032, 32, 165);
-          m31VelTag.sprite.scale.set(vSc * 4.6, vSc * 0.82, 1);
-        }
-      }
+    // Triangulum (M33): bound companion orbiting the moving M31 center in both Merger & Fly-by modes
+    if (triangulumEntry) {
+      const m33State = getGalaxyStateAtEpoch(
+        "triangulum",
+        currentCosmicDeltaYears,
+        currentCosmicOutcome
+      );
+      triangulumEntry.worldPos.set(
+        m33State.posScene[0],
+        m33State.posScene[1],
+        m33State.posScene[2]
+      );
+      triangulumEntry.group.position.copy(triangulumEntry.worldPos);
     }
 
-    // Unbound Deep-Field Galaxies, Quasars & Cosmic Web -> r(t) = a(t) * r0 (+30% at 4B -> +87% at 10B yrs!)
+    // Unbound External Galaxies (Centaurus A, Whirlpool, Sombrero, M87, TON 618):
+    // strictly radial Hubble flow in physical units FIRST -> monotonic log compression + faint straight radial trail!
     const redshiftFrac = THREE.MathUtils.clamp((scaleFactor - 1.0) / 1.15, 0, 0.72);
     tmpTintColor
       .setRGB(1, 1, 1)
       .lerp(redshiftWarmTint, redshiftFrac * 0.55)
       .multiplyScalar(1 - redshiftFrac * 0.16);
-    for (let i = 0; i < unboundDeepFieldEntries.length; i += 1) {
-      const entry = unboundDeepFieldEntries[i];
-      entry.worldPos.copy(entry.basePos).multiplyScalar(scaleFactor);
-      entry.group.position.copy(entry.worldPos);
+
+    for (let i = 0; i < externalRadialTrails.length; i += 1) {
+      const item = externalRadialTrails[i];
+      const extSt = getGalaxyStateAtEpoch(
+        item.id,
+        currentCosmicDeltaYears,
+        currentCosmicOutcome
+      );
+      item.entry.worldPos.set(extSt.posScene[0], extSt.posScene[1], extSt.posScene[2]);
+      item.entry.group.position.copy(item.entry.worldPos);
+
+      item.trailPosArr[3] = extSt.posScene[0];
+      item.trailPosArr[4] = extSt.posScene[1];
+      item.trailPosArr[5] = extSt.posScene[2];
+      item.trailGeo.attributes.position.needsUpdate = true;
+      item.trailLine.visible = currentCosmicDeltaYears > 1e6;
     }
     for (let i = 0; i < unboundTintMaterials.length; i += 1) {
       unboundTintMaterials[i].copy(tmpTintColor);
     }
+
+    // Hide/fade trajectory lines cleanly when zoomed deep inside SOLAR SYSTEM or tight inside a single star!
+    const camOriginDist = camera.position.distanceTo(mwPosSceneVec);
+    const solCamDist = solEntry ? camera.position.distanceTo(solEntry.worldPos) : Infinity;
+    const isTightInsideStarOrSol =
+      activeStarSystemHostId !== null || solCamDist < 240 || camOriginDist < 720;
+    const showCosmicGuides =
+      !isTightInsideStarOrSol &&
+      (cosmicVisualsForced || currentCosmicDeltaYears > 0 || camOriginDist > 1950);
+    cosmicVisualsGroup.visible = showCosmicGuides;
+    if (showCosmicGuides && andromedaEntry) {
+      const tNext = Math.min(10e9, currentCosmicDeltaYears + 25e6);
+      const tPrev = Math.max(0, tNext - 25e6);
+      const pA = getGalaxyStateAtEpoch("andromeda", tPrev, currentCosmicOutcome).posScene;
+      const pB = getGalaxyStateAtEpoch("andromeda", tNext, currentCosmicOutcome).posScene;
+      tmpM31Tangent.set(pB[0] - pA[0], pB[1] - pA[1], pB[2] - pA[2]);
+      const tLen = tmpM31Tangent.length();
+      const hideArrow = cosmicStateCache.m31MergerBlend > 0.72 || tLen < 1e-4;
+      m31ArrowMesh.visible = !hideArrow;
+      if (!hideArrow) {
+        tmpM31Tangent.divideScalar(tLen);
+        m31ArrowMesh.position
+          .copy(andromedaEntry.worldPos)
+          .addScaledVector(tmpM31Tangent, 300);
+        m31ArrowMesh.quaternion.setFromUnitVectors(tmpM31Up, tmpM31Tangent);
+      }
+    }
+
     cosmicWebMesh.scale.setScalar(scaleFactor);
     if (cosmicWebMesh.userData?.lineMat) {
       cosmicWebMesh.userData.lineMat.color
@@ -2168,7 +2348,12 @@ export function createOuterSpaceEngine(container, callbacks) {
         for (let i = 0; i < list.length; i += 1) {
           const le = list[i];
           const entry = objectRegistry.get(le.id);
-          if (!entry || !layerGroups[entry.layerKey]?.visible) {
+          if (
+            !entry ||
+            !layerGroups[entry.layerKey]?.visible ||
+            entry.group.visible === false ||
+            (typeof entry.cosmicOpacity === "number" && entry.cosmicOpacity < 0.08)
+          ) {
             le.sprite.visible = false;
             continue;
           }
